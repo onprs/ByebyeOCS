@@ -97,7 +97,8 @@ func populatePlanProgress(ctx context.Context, q interface {
 		JOIN public.learning_tasks t ON t.id = b.task_id AND t.user_id = b.user_id
 		JOIN public.learning_plans p ON p.id = b.plan_id AND p.user_id = b.user_id
 			AND p.current_revision_id = b.plan_revision_id
-		JOIN public.learning_plan_revisions r ON r.id=p.current_revision_id AND r.user_id=p.user_id
+		JOIN public.learning_plan_revisions r ON r.id=p.current_revision_id AND r.user_id=p.user_id`+
+		taskCategoryLateralSQL+`
 		WHERE p.user_id = $1 AND p.id = ANY($2::uuid[]) AND `+taskMatchesRevisionSQL+`
 		GROUP BY b.plan_id`, user, ids)
 	if err != nil {

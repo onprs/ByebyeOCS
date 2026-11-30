@@ -327,13 +327,8 @@ func (s *Service) listTasks(ctx context.Context, actor Actor, filter TaskFilter,
 	if admin {
 		owner = filter.UserID
 	}
-	conditions := ` WHERE ($1 = '' OR t.user_id = $1::uuid)
-		AND (cardinality($2::text[]) = 0 OR t.state = ANY($2::text[]))
-		AND ($3 = '' OR t.course_id = $3::uuid)
-		AND ($4 = '' OR EXISTS (SELECT 1 FROM public.learning_plan_task_bindings b
-			WHERE b.task_id = t.id AND b.plan_id = $4::uuid)
-			AND ($6='' OR ` + currentTaskBindingSQL + `))
-		AND (NOT $5::boolean OR (` + actionableTaskSQL + `))`
+	baseClauses, baseArgs := buildTaskFilterClauses(owner, states, filter)
+	whereClause := joinTaskWhere(baseClauses)
 	var q interface {
 		rowQuerier
 		Query(context.Context, string, ...any) (pgx.Rows, error)
@@ -349,7 +344,7 @@ func (s *Service) listTasks(ctx context.Context, actor Actor, filter TaskFilter,
 		q = snapshot
 	}
 	if filter.Category != "" {
-		if err := populateTaskPageMetadata(ctx, q, owner, filter, conditions, &page); err != nil {
+		if err := populateTaskPageMetadata(ctx, q, owner, filter, whereClause, baseArgs, &page); err != nil {
 			return page, err
 		}
 		if scope != "" && scope != taskCursorScope(owner, filter, page.TaskMeta.PlanRevisionID) {
@@ -357,18 +352,26 @@ func (s *Service) listTasks(ctx context.Context, actor Actor, filter TaskFilter,
 		}
 	} else if filter.Actionable {
 		var count int
-		if err := q.QueryRow(ctx, `SELECT count(*) FROM public.learning_tasks t`+conditions,
-			owner, states, filter.CourseID, filter.PlanID, filter.Actionable, filter.Category).Scan(&count); err != nil {
+		if err := q.QueryRow(ctx, `SELECT count(*) FROM public.learning_tasks t`+whereClause, baseArgs...).Scan(&count); err != nil {
 			return page, errServiceUnavailable
 		}
 		page.TotalCount = &count
 	}
-	query := taskSelect + conditions + `
-		AND ($6='' OR ` + taskCategorySQL + `=$6)
-		AND ($7::timestamptz IS NULL OR (t.created_at, t.id) < ($7::timestamptz, $8::uuid))
-		ORDER BY t.created_at DESC, t.id DESC LIMIT $9`
-	rows, err := q.Query(ctx, query, owner, states, filter.CourseID, filter.PlanID, filter.Actionable, filter.Category,
-		nullableTime(position.Time), nullableID(position.ID), limit+1)
+	listClauses := append([]string(nil), baseClauses...)
+	listArgs := append([]any(nil), baseArgs...)
+	if filter.Category != "" {
+		listClauses = append(listClauses, categoryFilterClause(filter.Category))
+	}
+	if !position.Time.IsZero() && position.ID != "" {
+		timeArg := "$" + strconv.Itoa(len(listArgs)+1)
+		idArg := "$" + strconv.Itoa(len(listArgs)+2)
+		listArgs = append(listArgs, position.Time, position.ID)
+		listClauses = append(listClauses, `(t.created_at, t.id) < (`+timeArg+`::timestamptz, `+idArg+`::uuid)`)
+	}
+	limitArg := "$" + strconv.Itoa(len(listArgs)+1)
+	listArgs = append(listArgs, limit+1)
+	query := taskSelect + joinTaskWhere(listClauses) + ` ORDER BY t.created_at DESC, t.id DESC LIMIT ` + limitArg
+	rows, err := q.Query(ctx, query, listArgs...)
 	if err != nil {
 		return Page[TaskSummary]{}, errServiceUnavailable
 	}
