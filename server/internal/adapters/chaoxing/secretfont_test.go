@@ -76,12 +76,27 @@ func TestWorkPageConfirmedSubmittedMarkers(t *testing.T) {
 	if !workPageConfirmedSubmitted("本次成绩 85 分 我的答案 A 正确答案 B") {
 		t.Fatal("带答案的成绩页未识别")
 	}
+	if !workPageConfirmedSubmitted("查看已批阅作业 已完成 第1次作答 本次成绩 100 分 我的答案： ABCD 20.0 分") {
+		t.Fatal("不公布正确答案但含我的答案与本次成绩的已批阅页未识别")
+	}
 	if !workPageConfirmedSubmitted("我的答案 A 正确答案 A") {
 		t.Fatal("批阅试卷未识别")
 	}
 	// 只有标签没有具体值时仍属于未作答模板，不能判为已提交。
 	if workPageConfirmedSubmitted("我的答案 正确答案 查看已批阅作业") {
 		t.Fatal("无结果值的标签被判定为已提交")
+	}
+	if workPageConfirmedSubmitted("本次成绩 100 分 我的答案： 未作答") {
+		t.Fatal("我的答案无具体取值时不应判为已提交")
+	}
+	if workPageConfirmedSubmitted("本次成绩 0 分 我的答案： 未作答 0.0 分 第2题") {
+		t.Fatal("未作答后紧跟分值或题号时不应误判为已提交")
+	}
+	if workPageConfirmedSubmitted("本次成绩 0 分 我的答案： 0.0分") {
+		t.Fatal("空我的答案后紧跟题目分值时不应误判为已提交")
+	}
+	if workPageConfirmedSubmitted("本次成绩 0 分 我的答案： 正确答案： A") {
+		t.Fatal("空我的答案后紧跟正确答案标签时不应误判为已提交")
 	}
 }
 

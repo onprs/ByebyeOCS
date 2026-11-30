@@ -438,6 +438,9 @@ func (s *Service) applyVerification(ctx context.Context, taskID string, check Pl
 				if err != nil {
 					return errServiceUnavailable
 				}
+				if err := recordOpenTaskPoint(ctx, tx, taskID, check.CheckedAt); err != nil {
+					return err
+				}
 				if err := writeOutbox(ctx, tx, outboxEvent{
 					Topic: "task.platform_confirmed_after_cancel", ResourceType: "task", ResourceID: taskID,
 					UserID: record.UserID, Payload: map[string]any{"state": StateCancelled,
@@ -467,6 +470,9 @@ func (s *Service) applyVerification(ctx context.Context, taskID string, check Pl
 				return errServiceUnavailable
 			}
 			if tag.RowsAffected() == 1 {
+				if err := recordOpenTaskPoint(ctx, tx, taskID, check.CheckedAt); err != nil {
+					return err
+				}
 				if err := closeActiveAttempt(ctx, tx, taskID, "superseded_confirmation", "platform_confirmed"); err != nil {
 					return err
 				}

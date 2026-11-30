@@ -48,3 +48,25 @@ func recordClosedTaskPoint(ctx context.Context, tx pgx.Tx, taskID string, checke
 	}
 	return nil
 }
+
+// recordOpenTaskPoint 在任务经平台确认完成或成功执行时，清除该任务点残留的 closed 标记，
+// 使课程详情、安排统计和后续绑定恢复一致。不改写课程级或章节级关闭状态。
+func recordOpenTaskPoint(ctx context.Context, tx pgx.Tx, taskID string, checkedAt time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE public.learning_attachments a SET
+		availability='open',availability_checked_at=$2
+		FROM public.learning_tasks t
+		WHERE t.id=$1 AND a.id=t.attachment_id AND a.user_id=t.user_id
+		  AND a.availability='closed'`, taskID, checkedAt); err != nil {
+		return errServiceUnavailable
+	}
+	if _, err := tx.Exec(ctx, `UPDATE public.learning_task_point_availability v SET
+		availability='open',checked_at=$2,updated_at=now()
+		FROM public.learning_tasks t
+		WHERE t.id=$1 AND v.user_id=t.user_id AND v.course_id=t.course_id
+		  AND v.chapter_external_id=t.chapter_external_id
+		  AND v.task_point_id=t.task_point_id AND v.cycle_key=t.cycle_key
+		  AND v.availability='closed'`, taskID, checkedAt); err != nil {
+		return errServiceUnavailable
+	}
+	return nil
+}

@@ -637,6 +637,9 @@ func (s *Service) applyPreflightConfirmed(ctx context.Context, job executionJob,
 		if tag.RowsAffected() != 1 {
 			return nil
 		}
+		if err := recordOpenTaskPoint(ctx, tx, job.TaskID, check.CheckedAt); err != nil {
+			return err
+		}
 		if err := closeActiveAttempt(ctx, tx, job.TaskID, "superseded_confirmation", "pre_completed"); err != nil {
 			return err
 		}
@@ -772,6 +775,9 @@ func (s *Service) applyExecutionResult(ctx context.Context, job executionJob, re
 				verification_reason = $5, verification_attempts = 0,
 				version = version + 1, updated_at = $4
 				WHERE id = $1`, job.TaskID, observationJSON, mediaJSON, now, verificationReason)
+			if err == nil {
+				err = recordOpenTaskPoint(ctx, tx, job.TaskID, now)
+			}
 		case failure.Class == FailureSubmissionUnknown:
 			_, err = tx.Exec(ctx, `UPDATE public.learning_tasks SET
 				state = 'waiting_verification', lease_attempt_id = NULL, lease_owner = '', lease_expires_at = NULL,

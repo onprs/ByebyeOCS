@@ -164,20 +164,193 @@ func workSubmittedReason(visible string) string {
 	if workReviewedScorePattern.MatchString(visible) {
 		return "reviewed"
 	}
-	// 批阅后的试卷同时给出我的答案和正确答案的具体取值。
-	// 单独的“本次成绩”可能出现在未作答页面的模板里，不能作为完成依据。
-	if workMyAnswerPattern.MatchString(visible) && workRightAnswerPattern.MatchString(visible) {
-		return "answers"
+	// 批阅后的试卷可能公布正确答案，也可能仅公布我的答案与本次成绩。
+	// 单独的“本次成绩”可能出现在未作答页面的模板里，不能单独作为完成依据。
+	if hasConcreteLabeledAnswer(visible, "我的答案") {
+		if hasConcreteLabeledAnswer(visible, "正确答案") {
+			return "answers"
+		}
+		if workScorePattern.MatchString(visible) {
+			return "my_answer_score"
+		}
 	}
 	return ""
 }
 
 var (
-	workScorePattern         = regexp.MustCompile(`本次成绩[^0-9]{0,10}[0-9]`)
-	workReviewedScorePattern = regexp.MustCompile(`已批阅[^0-9]{0,10}[0-9]`)
-	workMyAnswerPattern      = regexp.MustCompile(`我的答案[^A-Za-z0-9对错√×]{0,6}[A-Za-z0-9对错√×]`)
-	workRightAnswerPattern   = regexp.MustCompile(`正确答案[^A-Za-z0-9对错√×]{0,6}[A-Za-z0-9对错√×]`)
+	workScorePattern           = regexp.MustCompile(`本次成绩[^0-9]{0,10}[0-9]`)
+	workItemScorePattern       = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?\s*分`)
+	workStandaloneScorePattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?分`)
+	workPureNumberPattern      = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
+	workReviewedScorePattern   = regexp.MustCompile(`已批阅[^0-9]{0,10}[0-9]`)
+	workAnswerLeadPattern      = regexp.MustCompile(`^[A-Za-z0-9对错√×]`)
 )
+
+// hasConcreteLabeledAnswer 检查纯文本标签（如“我的答案”“正确答案”）紧随冒号/空白后的首个词是否为具体答案值，
+// 避免跨过“未作答”或空容器把后续“0.0分”、题号或相邻标签误判为作答内容。
+func hasConcreteLabeledAnswer(visible, label string) bool {
+	search := visible
+	for {
+		idx := strings.Index(search, label)
+		if idx < 0 {
+			return false
+		}
+		rest := search[idx+len(label):]
+		search = rest
+		rest = strings.TrimLeft(rest, " \t:：")
+		if rest == "" {
+			return false
+		}
+		token := rest
+		after := ""
+		if space := strings.IndexByte(rest, ' '); space >= 0 {
+			token = rest[:space]
+			after = strings.TrimSpace(rest[space+1:])
+		}
+		if !isConcreteSubmittedAnswer(token) {
+			continue
+		}
+		rejected := false
+		for _, prefix := range []string{"未作答", "未提交", "未填写", "未答", "暂无", "正确答案", "我的答案", "本次成绩", "已批阅", "查看", "得分"} {
+			if strings.HasPrefix(token, prefix) {
+				rejected = true
+				break
+			}
+		}
+		if rejected {
+			continue
+		}
+		if workStandaloneScorePattern.MatchString(token) || (workPureNumberPattern.MatchString(token) && strings.HasPrefix(after, "分")) {
+			continue
+		}
+		if workAnswerLeadPattern.MatchString(token) {
+			return true
+		}
+	}
+}
+
+func isHiddenWorkNode(node *htmlNode) bool {
+	if node == nil {
+		return true
+	}
+	if node.tag == "script" || node.tag == "style" || node.tag == "template" || node.tag == "noscript" {
+		return true
+	}
+	if _, hidden := node.attrs["hidden"]; hidden {
+		return true
+	}
+	style := strings.ToLower(strings.Join(strings.Fields(node.attr("style")), ""))
+	if strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden") ||
+		strings.EqualFold(node.attr("type"), "hidden") {
+		return true
+	}
+	return false
+}
+
+func isConcreteSubmittedAnswer(value string) bool {
+	text := cleanWorkText(value)
+	if text == "" {
+		return false
+	}
+	switch text {
+	case "无", "暂无", "未作答", "未提交", "未填写", "未答", "-", "--", "—", "——":
+		return false
+	}
+	return true
+}
+
+func visibleWorkText(n *htmlNode) string {
+	var builder strings.Builder
+	var appendVisible func(*htmlNode)
+	appendVisible = func(cur *htmlNode) {
+		if isHiddenWorkNode(cur) {
+			return
+		}
+		block := htmlBlockTags[cur.tag]
+		if block {
+			builder.WriteByte(' ')
+		}
+		builder.WriteString(cur.text)
+		for _, child := range cur.children {
+			appendVisible(child)
+		}
+		if block {
+			builder.WriteByte(' ')
+		}
+	}
+	appendVisible(n)
+	return cleanWorkText(builder.String())
+}
+
+// workSubmittedNodeReason 结合可见纯文本与可见 DOM 结构判断测验是否已提交或已批阅。
+// 覆盖不公开正确答案的已批阅页、中文填空/简答已作答页与待批阅页，
+// 同时要求存在真实非空学生作答值与平台状态/成绩证据，并排除隐藏模板节点，避免误判未作答只读关闭页。
+func workSubmittedNodeReason(root *htmlNode, visible string) string {
+	text := visible
+	if root != nil {
+		text = visibleWorkText(root)
+	}
+	plainReason := workSubmittedReason(text)
+	if root == nil {
+		return plainReason
+	}
+	var sawAnswerCon, hasMyAnswerValue, hasHeaderScore, hasItemScore, hasCompleteStatus, hasPendingReview bool
+	var walk func(node *htmlNode, inQuestion bool)
+	walk = func(node *htmlNode, inQuestion bool) {
+		if isHiddenWorkNode(node) {
+			return
+		}
+		nextInQuestion := inQuestion || node.hasClass("singleQuesId") || node.hasClass("TiMu")
+		if !nextInQuestion {
+			if node.hasClass("achievement") && workScorePattern.MatchString(cleanWorkText(htmlNodeText(node))) {
+				hasHeaderScore = true
+			}
+			if node.hasClass("testTit_status_complete") && strings.Contains(cleanWorkText(htmlNodeText(node)), "已完成") {
+				hasCompleteStatus = true
+			}
+			if node.hasClass("testTit_status") && strings.Contains(cleanWorkText(htmlNodeText(node)), "待批阅") {
+				hasPendingReview = true
+			}
+		} else {
+			if node.hasClass("myAnswer") {
+				if content := node.firstByClass("answerCon"); content != nil && !isHiddenWorkNode(content) {
+					sawAnswerCon = true
+					if isConcreteSubmittedAnswer(htmlNodeText(content)) {
+						hasMyAnswerValue = true
+					}
+				}
+			}
+			if (node.hasClass("answerScore") || node.hasClass("newAnswerScore")) &&
+				workItemScorePattern.MatchString(cleanWorkText(htmlNodeText(node))) {
+				hasItemScore = true
+			}
+		}
+		for _, child := range node.children {
+			walk(child, nextInQuestion)
+		}
+	}
+	walk(root, false)
+	if plainReason != "" {
+		// 若页面存在显式的 .answerCon 容器但全部为空或“未作答”，禁止纯文本拼接的答案规则误判完成。
+		if sawAnswerCon && !hasMyAnswerValue && (plainReason == "answers" || plainReason == "my_answer_score") {
+			return ""
+		}
+		return plainReason
+	}
+	if !hasMyAnswerValue {
+		return ""
+	}
+	if hasHeaderScore || hasItemScore {
+		return "dom_scored"
+	}
+	if hasCompleteStatus {
+		return "dom_complete"
+	}
+	if hasPendingReview {
+		return "dom_pending_review"
+	}
+	return ""
+}
 
 func (p *Platform) readWorkPage(ctx context.Context, session Session, task learning.PlatformTaskRef, loadImages bool) (*workPage, error) {
 	job, err := p.readWorkJob(ctx, session, task)
@@ -344,10 +517,16 @@ func parseWorkPage(payload []byte, baseURL string, job workJob, encrypted bool) 
 		return nil, failure
 	}
 	if failure := workClosedControlFailure(root); failure != nil {
-		if reason := workSubmittedReason(htmlNodeText(root)); !hasWorkEditableControls(root) && reason != "" {
+		if reason := workSubmittedNodeReason(root, htmlNodeText(root)); !hasWorkEditableControls(root) && reason != "" {
 			return &workPage{Sheet: learning.WorkSheet{Fingerprint: workFingerprint(job, nil, nil), Submitted: true}, Job: job, SubmittedReason: reason}, nil
 		}
 		return nil, failure
+	}
+	// 已无答题控件且凭明文状态与作答结构已可确认提交时，不依赖题干加密字体解码。
+	if !hasWorkEditableControls(root) {
+		if reason := workSubmittedNodeReason(root, htmlNodeText(root)); reason != "" {
+			return &workPage{Sheet: learning.WorkSheet{Fingerprint: workFingerprint(job, nil, nil), Submitted: true}, Job: job, SubmittedReason: reason}, nil
+		}
 	}
 	// 未作答测验的题干以随机码点渲染；先按字形签名还原，再按正常流程解析。
 	if encrypted {
@@ -388,14 +567,14 @@ func parseWorkPage(payload []byte, baseURL string, job workJob, encrypted bool) 
 	}
 	controls := form != nil && hasWorkEditableControls(form)
 	fields := form != nil && hasWorkSubmitFields(formValues)
-	if reason := workSubmittedReason(visible); !controls && reason != "" {
+	if reason := workSubmittedNodeReason(root, visible); !controls && reason != "" {
 		return &workPage{Sheet: learning.WorkSheet{Fingerprint: workFingerprint(job, nil, nil), Submitted: true}, Form: formValues, Job: job, SubmittedReason: reason}, nil
 	}
 	if failure := workClosedControlFailure(root); failure != nil {
 		return nil, failure
 	}
 	if !controls || !fields {
-		if reason := workSubmittedReason(visible); !controls && reason != "" {
+		if reason := workSubmittedNodeReason(root, visible); !controls && reason != "" {
 			return &workPage{Sheet: learning.WorkSheet{Fingerprint: workFingerprint(job, nil, nil), Submitted: true},
 				Form: formValues, Job: job, SubmittedReason: reason}, nil
 		}

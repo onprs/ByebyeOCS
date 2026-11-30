@@ -93,7 +93,7 @@ func TestEvidenceJSONDefaults(t *testing.T) {
 	negative := -3.0
 	observation, media = evidenceJSON(ExecutionResult{Observation: Observation{
 		Fraction: &negative, Source: "executor", ObservedAt: time.Now().UTC()}})
-	if strings.Contains(string(observation), "-3") {
+	if !strings.Contains(string(observation), `"fraction":0`) || strings.Contains(string(observation), `"fraction":-`) {
 		t.Fatalf("负数观察未清理: %s", observation)
 	}
 	if !strings.Contains(string(media), `"available":false`) {
