@@ -198,6 +198,14 @@ void main() {
                   'price_version': 'price-2',
                   'default': false,
                 },
+                {
+                  ...questionModelFixtures.first,
+                  'id': 'qm3',
+                  'display_name': '全模态模型',
+                  'capabilities': ['text', 'vision', 'audio'],
+                  'price_version': 'price-3',
+                  'default': false,
+                },
               ],
               'next_cursor': '',
             }),
@@ -211,10 +219,12 @@ void main() {
     );
 
     expect(find.text('图片模型 · 支持图片题'), findsOneWidget);
+    expect(find.textContaining('限时、限次及限播次数的测验将自动读取、作答并提交一次'), findsOneWidget);
 
     await tester.tap(find.text('图片模型 · 支持图片题'));
     await settle(tester);
     expect(find.text('图片模型 · 支持图片题'), findsWidgets);
+    expect(find.text('全模态模型 · 支持图片/音频题'), findsOneWidget);
     expect(find.text('标准模型'), findsOneWidget);
     expect(find.textContaining('单价待公布'), findsNothing);
     expect(find.textContaining('文本'), findsNothing);

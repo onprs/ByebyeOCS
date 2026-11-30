@@ -43,12 +43,18 @@ type workJob struct {
 
 type workQuestion struct {
 	learning.WorkQuestion
-	TypeCode    string
-	BlankStyle  string
-	BlankFields []string
-	AnswerField string
-	ImageRefs   []workImageRef
-	ImageHashes []string
+	TypeCode            string
+	BlankStyle          string
+	BlankFields         []string
+	AnswerField         string
+	ImageRefs           []workImageRef
+	ImageHashes         []string
+	AudioRefs           []workAudioRef
+	AudioHashes         []string
+	CompositeParentID   string
+	CompositeParentCode string
+	CompositeChildID    string
+	CompositeChildCode  int
 }
 
 type workPage struct {
@@ -379,9 +385,12 @@ func (p *Platform) readWorkPage(ctx context.Context, session Session, task learn
 	if page.Sheet.Submitted {
 		return page, nil
 	}
-	// 仅判断是否已提交时不需要下载题目图片。
+	// 仅判断是否已提交时不需要下载题目图片与内嵌音频。
 	if loadImages {
 		if err := p.loadWorkImages(ctx, session, pageURL, page); err != nil {
+			return nil, err
+		}
+		if err := p.loadWorkAudios(ctx, session, pageURL, page); err != nil {
 			return nil, err
 		}
 	}
@@ -613,21 +622,94 @@ func parseWorkPage(payload []byte, baseURL string, job workJob, encrypted bool) 
 	}
 	questions := make([]workQuestion, 0, len(questionNodes))
 	seen := map[string]bool{}
+	seenParents := map[string]bool{}
 	disabled := workDisabledContainers(root)
 	for _, node := range questionNodes {
-		question, err := parseWorkQuestion(node, form, baseURL, disabled)
+		parsedItems, err := parseWorkQuestionsForNode(node, form, baseURL, disabled)
 		if err != nil {
 			return nil, err
 		}
-		if seen[question.ID] {
-			return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题目编号重复")
+		for idx, question := range parsedItems {
+			if idx == 0 && question.CompositeParentID != "" {
+				if seenParents[question.CompositeParentID] {
+					return nil, learning.Fail(learning.FailureCapabilityMissing, "测验复合题父编号重复")
+				}
+				seenParents[question.CompositeParentID] = true
+			}
+			if seen[question.ID] {
+				return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题目编号重复")
+			}
+			seen[question.ID] = true
+			questions = append(questions, question)
+			if len(questions) > maxWorkQuestions {
+				return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题目数量超出限制")
+			}
 		}
-		seen[question.ID] = true
-		questions = append(questions, question)
 	}
 	page := &workPage{Job: job, Form: formValues, Questions: questions}
 	page.Sheet = learning.WorkSheet{Questions: workPublicQuestions(questions)}
 	return page, nil
+}
+
+func parseWorkQuestionsForNode(node *htmlNode, form *htmlNode, baseURL string, disabled map[*htmlNode]bool) ([]workQuestion, error) {
+	specs, isComposite, err := parseCompositeQuestionSpecs(node, form, baseURL, disabled)
+	if err != nil {
+		return nil, err
+	}
+	if !isComposite {
+		single, err := parseWorkQuestion(node, form, baseURL, disabled)
+		if err != nil {
+			return nil, err
+		}
+		return []workQuestion{single}, nil
+	}
+	result := make([]workQuestion, 0, len(specs))
+	for _, spec := range specs {
+		if len(spec.ImageURLs) > maxWorkImagesPerQuestion {
+			return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题目图片数量超出限制")
+		}
+		if len(spec.AudioRefs) > maxWorkAudiosPerQuestion {
+			return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题目音频数量超出限制")
+		}
+		if containsPrivateUse(spec.Title) {
+			return nil, learning.Fail(learning.FailureCapabilityMissing, "测验题干包含未解码字体字符")
+		}
+		for _, option := range spec.Options {
+			if containsPrivateUse(option.Label) || containsPrivateUse(option.Text) {
+				return nil, learning.Fail(learning.FailureCapabilityMissing, "测验选项包含未解码字体字符")
+			}
+		}
+		refs := make([]workImageRef, 0, len(spec.ImageURLs))
+		for _, source := range spec.ImageURLs {
+			ref, refErr := resolveWorkImageReference(source, baseURL)
+			if refErr != nil {
+				return nil, refErr
+			}
+			if ref.ID != "" {
+				refs = append(refs, ref)
+			}
+		}
+		result = append(result, workQuestion{
+			WorkQuestion: learning.WorkQuestion{
+				ID:      spec.ChildQTID,
+				Type:    spec.Kind.Kind,
+				Title:   spec.Title,
+				Options: spec.Options,
+				Blanks:  spec.Blanks.Count,
+			},
+			TypeCode:            spec.Kind.Code,
+			BlankStyle:          spec.Blanks.Style,
+			BlankFields:         append([]string(nil), spec.Blanks.Fields...),
+			AnswerField:         spec.AnswerName,
+			ImageRefs:           refs,
+			AudioRefs:           append([]workAudioRef(nil), spec.AudioRefs...),
+			CompositeParentID:   spec.ParentID,
+			CompositeParentCode: spec.ParentCode,
+			CompositeChildID:    spec.ChildID,
+			CompositeChildCode:  spec.ChildCode,
+		})
+	}
+	return result, nil
 }
 
 func parseWorkQuestion(node *htmlNode, form *htmlNode, baseURL string, disabled map[*htmlNode]bool) (workQuestion, error) {
@@ -654,6 +736,13 @@ func parseWorkQuestion(node *htmlNode, form *htmlNode, baseURL string, disabled 
 	sources := collectQuestionImageSources(node)
 	if len(sources) > maxWorkImagesPerQuestion {
 		return workQuestion{}, learning.Fail(learning.FailureCapabilityMissing, "测验题目图片数量超出限制")
+	}
+	audioRefs, err := collectQuestionAudioRefs(node, baseURL)
+	if err != nil {
+		return workQuestion{}, err
+	}
+	if len(audioRefs) > maxWorkAudiosPerQuestion {
+		return workQuestion{}, learning.Fail(learning.FailureCapabilityMissing, "测验题目音频数量超出限制")
 	}
 	if containsPrivateUse(title) {
 		return workQuestion{}, learning.Fail(learning.FailureCapabilityMissing, "测验题干包含未解码字体字符")
@@ -685,7 +774,8 @@ func parseWorkQuestion(node *htmlNode, form *htmlNode, baseURL string, disabled 
 	}
 	return workQuestion{WorkQuestion: learning.WorkQuestion{ID: id, Type: kind.Kind, Title: title,
 		Options: options, Blanks: blanks.Count}, TypeCode: kind.Code, BlankStyle: blanks.Style,
-		BlankFields: append([]string(nil), blanks.Fields...), AnswerField: answerField, ImageRefs: refs}, nil
+		BlankFields: append([]string(nil), blanks.Fields...), AnswerField: answerField, ImageRefs: refs,
+		AudioRefs: audioRefs}, nil
 }
 
 func workPublicQuestions(questions []workQuestion) []learning.WorkQuestion {
@@ -694,6 +784,7 @@ func workPublicQuestions(questions []workQuestion) []learning.WorkQuestion {
 		copy := question.WorkQuestion
 		copy.Options = append([]learning.WorkOption(nil), question.Options...)
 		copy.Images = append([]learning.WorkImage(nil), question.Images...)
+		copy.Audios = append([]learning.WorkAudio(nil), question.Audios...)
 		result = append(result, copy)
 	}
 	return result
@@ -753,12 +844,16 @@ func workFingerprint(job workJob, form url.Values, questions []workQuestion) str
 	type fingerprintQuestion struct {
 		ID          string              `json:"id"`
 		TypeCode    string              `json:"type_code"`
+		ParentID    string              `json:"parent_id,omitempty"`
+		ParentCode  string              `json:"parent_code,omitempty"`
+		ChildID     string              `json:"child_id,omitempty"`
 		Title       string              `json:"title"`
 		Options     []fingerprintOption `json:"options"`
 		Blanks      int                 `json:"blanks"`
 		BlankFields []string            `json:"blank_fields"`
 		AnswerField string              `json:"answer_field"`
 		Images      []string            `json:"images"`
+		Audios      []string            `json:"audios,omitempty"`
 	}
 	document := struct {
 		Version         int                   `json:"version"`
@@ -778,7 +873,9 @@ func workFingerprint(job workJob, form url.Values, questions []workQuestion) str
 	}
 	for _, question := range questions {
 		item := fingerprintQuestion{ID: question.ID, TypeCode: question.TypeCode,
-			Title: question.Title, Blanks: question.Blanks,
+			ParentID: question.CompositeParentID, ParentCode: question.CompositeParentCode,
+			ChildID: question.CompositeChildID,
+			Title:   question.Title, Blanks: question.Blanks,
 			BlankFields: append([]string(nil), question.BlankFields...),
 			AnswerField: question.AnswerField}
 		for _, option := range question.Options {
@@ -788,11 +885,56 @@ func workFingerprint(job workJob, form url.Values, questions []workQuestion) str
 		for _, hash := range question.ImageHashes {
 			item.Images = append(item.Images, hash)
 		}
+		for _, hash := range question.AudioHashes {
+			item.Audios = append(item.Audios, hash)
+		}
 		document.Questions = append(document.Questions, item)
 	}
 	encoded, _ := json.Marshal(document)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+type compositeAnswerEntry struct {
+	ChildID string
+	Type    int
+	Answer  any
+}
+
+func encodeUnescapedJSON(value any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+func marshalCompositeAnswerPayload(entries []compositeAnswerEntry) (string, error) {
+	var builder strings.Builder
+	builder.WriteString("[{")
+	for i, entry := range entries {
+		if i > 0 {
+			builder.WriteByte(',')
+		}
+		keyJSON, err := encodeUnescapedJSON(entry.ChildID)
+		if err != nil {
+			return "", err
+		}
+		valJSON, err := encodeUnescapedJSON(struct {
+			Type   int `json:"type"`
+			Answer any `json:"answer"`
+		}{Type: entry.Type, Answer: entry.Answer})
+		if err != nil {
+			return "", err
+		}
+		builder.WriteString(keyJSON)
+		builder.WriteByte(':')
+		builder.WriteString(valJSON)
+	}
+	builder.WriteString("}]")
+	return builder.String(), nil
 }
 
 func buildWorkSubmissionForm(page *workPage, answers []learning.WorkAnswer) (url.Values, error) {
@@ -820,7 +962,12 @@ func buildWorkSubmissionForm(page *workPage, answers []learning.WorkAnswer) (url
 		}
 	}
 	form.Set("pyFlag", "")
-	questionIDs := make([]string, 0, len(page.Questions))
+	topQuestionIDs := make([]string, 0, len(page.Questions))
+	seenTopID := map[string]bool{}
+	compositeOrder := make([]string, 0)
+	compositeEntries := map[string][]compositeAnswerEntry{}
+	compositeParentCodes := map[string]string{}
+
 	for _, question := range page.Questions {
 		answer, exists := byID[question.ID]
 		if !exists {
@@ -830,7 +977,76 @@ func buildWorkSubmissionForm(page *workPage, answers []learning.WorkAnswer) (url
 		if err != nil {
 			return nil, err
 		}
-		questionIDs = append(questionIDs, question.ID)
+		if question.CompositeParentID != "" {
+			parentID := question.CompositeParentID
+			if !seenTopID[parentID] {
+				seenTopID[parentID] = true
+				topQuestionIDs = append(topQuestionIDs, parentID)
+				compositeOrder = append(compositeOrder, parentID)
+				compositeParentCodes[parentID] = question.CompositeParentCode
+			}
+			var itemAnswer any
+			switch question.CompositeChildCode {
+			case 0:
+				form.Set("answer"+question.ID, values[0])
+				itemAnswer = values[0]
+			case 1:
+				joined := strings.Join(values, "")
+				form.Set("answer"+question.ID, joined)
+				itemAnswer = joined
+			case 3:
+				form.Set("answer"+question.ID, values[0])
+				if strings.EqualFold(values[0], "true") {
+					itemAnswer = true
+				} else if strings.EqualFold(values[0], "false") {
+					itemAnswer = false
+				} else {
+					itemAnswer = values[0]
+				}
+			case 2:
+				if len(question.BlankFields) != len(values) {
+					return nil, learning.Fail(learning.FailurePermanent, "填空答案数量与当前试卷不一致")
+				}
+				type blankItem struct {
+					Content string `json:"content"`
+					Name    string `json:"name"`
+				}
+				items := make([]blankItem, 0, len(values))
+				seenFields := map[string]bool{}
+				for index, field := range question.BlankFields {
+					if field == "" {
+						return nil, learning.Fail(learning.FailurePermanent, "填空答案缺少当前页面的字段")
+					}
+					if seenFields[field] {
+						form.Add(field, values[index])
+					} else {
+						form.Set(field, values[index])
+						seenFields[field] = true
+					}
+					items = append(items, blankItem{Content: values[index], Name: strconv.Itoa(index + 1)})
+				}
+				itemAnswer = items
+			case 4:
+				if question.AnswerField == "" {
+					return nil, learning.Fail(learning.FailurePermanent, "简答题缺少当前页面的作答字段")
+				}
+				form.Set(question.AnswerField, values[0])
+				itemAnswer = values[0]
+			default:
+				return nil, learning.Fail(learning.FailurePermanent, "复合题小题题型不在支持范围")
+			}
+			compositeEntries[parentID] = append(compositeEntries[parentID], compositeAnswerEntry{
+				ChildID: question.CompositeChildID,
+				Type:    question.CompositeChildCode,
+				Answer:  itemAnswer,
+			})
+			continue
+		}
+
+		if !seenTopID[question.ID] {
+			seenTopID[question.ID] = true
+			topQuestionIDs = append(topQuestionIDs, question.ID)
+		}
 		form.Set("answertype"+question.ID, question.TypeCode)
 		switch question.Type {
 		case "single", "judgement":
@@ -867,7 +1083,15 @@ func buildWorkSubmissionForm(page *workPage, answers []learning.WorkAnswer) (url
 			return nil, learning.Fail(learning.FailurePermanent, "答案题型不在支持范围")
 		}
 	}
-	form.Set("answerwqbid", strings.Join(questionIDs, ",")+",")
+	for _, parentID := range compositeOrder {
+		payload, err := marshalCompositeAnswerPayload(compositeEntries[parentID])
+		if err != nil {
+			return nil, learning.Fail(learning.FailurePermanent, "无法构造复合题提交数据")
+		}
+		form.Set("answertype"+parentID, compositeParentCodes[parentID])
+		form.Set("answer"+parentID, payload)
+	}
+	form.Set("answerwqbid", strings.Join(topQuestionIDs, ",")+",")
 	return form, nil
 }
 

@@ -22,6 +22,7 @@ type ForkQuestion struct {
 	Options string   `json:"options"`
 	Type    string   `json:"type"`
 	Images  []string `json:"images"`
+	Audios  []string `json:"audios,omitempty"`
 }
 
 type ForkBudget struct {

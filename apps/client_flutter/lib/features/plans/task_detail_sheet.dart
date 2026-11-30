@@ -1013,9 +1013,7 @@ class _QuestionPanelState extends ConsumerState<_QuestionPanel> {
               DropdownMenuItem(
                 value: offering.id,
                 child: Text(
-                  offering.supportsImages
-                      ? '${offering.displayName} · 支持图片题'
-                      : offering.displayName,
+                  '${offering.displayName}${offering.mediaSupportSuffix}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14, color: colors.text),

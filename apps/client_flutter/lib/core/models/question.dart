@@ -29,6 +29,17 @@ class QuestionOffering {
       capabilities.contains('vision') ||
       capabilities.contains('图片');
 
+  bool get supportsAudio =>
+      capabilities.contains('audio') ||
+      capabilities.contains('音频');
+
+  String get mediaSupportSuffix {
+    if (supportsImages && supportsAudio) return ' · 支持图片/音频题';
+    if (supportsImages) return ' · 支持图片题';
+    if (supportsAudio) return ' · 支持音频题';
+    return '';
+  }
+
   bool get healthy => switch (health) {
         'unavailable' || 'disabled' || 'failed' => false,
         _ => true,
@@ -38,6 +49,7 @@ class QuestionOffering {
     final labels = <String>[];
     if (capabilities.contains('text') || capabilities.isEmpty) labels.add('文本');
     if (supportsImages) labels.add('图片');
+    if (supportsAudio) labels.add('音频');
     return labels.isEmpty ? '文本' : labels.join(' · ');
   }
 
@@ -67,6 +79,8 @@ class QuestionPrompt {
     this.type = 'single',
     this.images = const <String>[],
     this.imageCount = 0,
+    this.audios = const <String>[],
+    this.audioCount = 0,
   });
 
   final String title;
@@ -74,6 +88,8 @@ class QuestionPrompt {
   final String type;
   final List<String> images;
   final int imageCount;
+  final List<String> audios;
+  final int audioCount;
 
   bool get hasContent => title.trim().isNotEmpty;
 
@@ -93,6 +109,8 @@ class QuestionPrompt {
       type: readString(map, 'type') ?? 'single',
       images: readStringList(map, 'images'),
       imageCount: readInt(map, 'image_count') ?? 0,
+      audios: readStringList(map, 'audios'),
+      audioCount: readInt(map, 'audio_count') ?? 0,
     );
   }
 }

@@ -9,8 +9,8 @@
 | 身份、权限与密钥（`server/internal/auth`） | 学习通 `json` / `profile` 双主体探针、HMAC 身份索引、Web 双端 Cookie/CSRF、原生单次轮换刷新令牌与重放熔断、管理员 Argon2id+TOTP+五角色 RBAC、最后 `owner` 保护、5 分钟步进验证、8 版本主密钥在线轮换 | 主库迁移 01, 03, 08 |
 | 课程同步与封面（`server/internal/learning`） | 两阶段概要/快照同步、`chaoxing-read-v2` 多级章节树与稳定小节 UUID、24h 跨用户页码目录共享缓存、课程结构指纹减半冷请求、自适应请求提速、无会话安全封面重编码缓存 | 主库迁移 04, 18, 25–28 |
 | 三级关闭识别与调度执行（`learning` + `chaoxing`） | 关课（`course_closed`）/ 关章（`chapter_availability`）/ 关卷（`quiz_closed`）三级持久状态与重新检查可用性；单任务稳定键租约与 fencing；执行前新鲜只读复核；原生 HTTP 视频/音频/文档执行与两轮瞬态冷却恢复 | 主库迁移 09, 13, 30–34 |
-| 全自动测验与字形解码（`chaoxing` + `questions`） | Source Han Sans 1.000 几何轮廓参考库（SFR2）+ Unicode 17.0 部首归并；单选/多选/判断/填空/简答全自动查题、重排核对与先落库防重放最终提交；三代显式答案重查；在途查询每 30s 自动回收与 `request_unknown` 受控释放 | 主库迁移 06, 10, 12, 16, 17, 20, 22–24, 34 |
-| 独立题库与维护面板（`services/tiku`） | 兼容 v1 `/api/search` 与正式 v2 `/api/v2/answers`；提供商在线探测、模型热加载、一对一公开条目与只追加价格版本、输出 token 预算收敛、精确缓存与视觉转述槽位统计、外部参考价与汇率缓存、内嵌 `/panel/` 面板 | 题库库迁移 01–08 |
+| 全自动测验与字形解码（`chaoxing` + `questions`） | Source Han Sans 1.000 几何轮廓参考库（SFR2）+ Unicode 17.0 部首归并；单选/多选/判断/填空/简答及阅读理解、选词填空、听力复合题（含限时/限次/限播次数测验）全自动查题、重排核对与先落库防重放最终提交；三代显式答案重查；在途查询每 30s 自动回收与 `request_unknown` 受控释放 | 主库迁移 06, 10, 12, 16, 17, 20, 22–24, 34, 35 |
+| 独立题库与维护面板（`services/tiku`） | 兼容 v1 `/api/search` 与正式 v2 `/api/v2/answers`；提供商在线探测、模型热加载、一对一公开条目与只追加价格版本、输出 token 预算收敛、精确缓存与视觉转述/音频转写槽位统计、外部参考价与汇率缓存、内嵌 `/panel/` 面板 | 题库库迁移 01–09 |
 | 复式账本与支付对账（`ledger` + `payments`） | 人民币整数分不可变 `journals`/`postings`、微元单价与三种整数舍入、有效任务点单次结算、token 冻结快照结算、ZPay 管理口验签 Inbox、主动查单对账、服务退回钱包与渠道原路退款分离 | 主库迁移 05, 11, 14, 21 |
 | 实时流、隐私与部署备份（`events`、`operations`、`deploy`） | 事务 Outbox 串行 SSE 流（按管理员角色过滤）、受控加密导出、防复活隐私闭户（`reapply_privacy_closures`）、磁盘三级水位熔断、15m 异机 `age` 加密备份门控、`.recovery-required` 恢复锁定、Linux 安装/升级/回滚/卸载与 Windows/Ubuntu 热重载开发脚本 | 主库迁移 02, 07, 15, 19；`make bundle` |
 | 正式前端三端（`apps/admin`、`apps/client_flutter`） | 共享 `design/tokens.json`（石墨/青禾/靛蓝 × 浅深主题）；React 管理端 7 大业务视图 + 运行参数热调；Flutter Web/Android/iOS 共享壳层、`PageScrollView` 贴底随滚页脚、双层任务进度条、快照游标分页与会话代次缓存隔离 | Web release、Admin SPA、Android Debug APK |

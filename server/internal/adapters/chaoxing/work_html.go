@@ -181,6 +181,7 @@ func parseQuestionID(n *htmlNode) (string, error) {
 	if id == "" || !safeWorkToken(id) {
 		return "", learning.Fail(learning.FailureCapabilityMissing, "测验题目编号结构未识别")
 	}
+	hasComposite := n.firstByClass("readComprehensionQues") != nil
 	mismatch := false
 	lowerID := strings.ToLower(id)
 	n.walk(func(item *htmlNode) bool {
@@ -203,12 +204,19 @@ func parseQuestionID(n *htmlNode) (string, error) {
 			if !strings.HasPrefix(lower, "answer") || strings.HasPrefix(lower, "answercheck") {
 				continue
 			}
-			rest := strings.TrimPrefix(lower, "answer")
+			rest := strings.TrimPrefix(lower, "answereditor")
+			if rest == lower {
+				rest = strings.TrimPrefix(lower, "answer")
+			}
 			if rest == "" || rest[0] < '0' || rest[0] > '9' {
 				continue
 			}
-			if !strings.HasPrefix(rest, lowerID) ||
-				(len(rest) > len(lowerID) && !isDigits(rest[len(lowerID):])) {
+			if !strings.HasPrefix(rest, lowerID) {
+				mismatch = true
+				return false
+			}
+			tail := rest[len(lowerID):]
+			if tail != "" && !isDigits(tail) && !(hasComposite && safeWorkToken(tail)) {
 				mismatch = true
 				return false
 			}
@@ -989,6 +997,326 @@ func hasWorkEditableControls(form *htmlNode) bool {
 		return true
 	})
 	return editable
+}
+
+func isCompositeTypeCode(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "14", "15", "19":
+		return true
+	default:
+		return false
+	}
+}
+
+func findCompositeTypeCode(n *htmlNode) string {
+	if n.hasClass("TiMu") && isCompositeTypeCode(n.attr("data")) {
+		return strings.TrimSpace(n.attr("data"))
+	}
+	found := ""
+	n.walk(func(item *htmlNode) bool {
+		if found != "" {
+			return false
+		}
+		if item != n && item.tag == "div" && item.hasClass("TiMu") && isCompositeTypeCode(item.attr("data")) {
+			found = strings.TrimSpace(item.attr("data"))
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+type compositeQuestionSpec struct {
+	ParentID   string
+	ParentCode string
+	ChildID    string
+	ChildQTID  string
+	ChildCode  int
+	Kind       workType
+	Title      string
+	Options    []learning.WorkOption
+	Blanks     workBlankPlan
+	AnswerName string
+	ImageURLs  []string
+	AudioRefs  []workAudioRef
+}
+
+func collectNodeImageSources(root *htmlNode, skip func(*htmlNode) bool) []string {
+	seen := map[string]bool{}
+	var sources []string
+	root.walk(func(item *htmlNode) bool {
+		if item != root && skip != nil && skip(item) {
+			return false
+		}
+		if item.tag != "img" {
+			return true
+		}
+		source := strings.TrimSpace(item.attr("src"))
+		if source == "" || strings.HasPrefix(source, "#") ||
+			strings.HasPrefix(strings.ToLower(source), "javascript:") ||
+			strings.EqualFold(source, "about:blank") {
+			return true
+		}
+		if !seen[source] {
+			seen[source] = true
+			sources = append(sources, source)
+		}
+		return true
+	})
+	return sources
+}
+
+func parseCompositeQuestionSpecs(node *htmlNode, form *htmlNode, baseURL string, disabled map[*htmlNode]bool) ([]compositeQuestionSpec, bool, error) {
+	container := node.firstByClass("readComprehensionQues")
+	parentCode := findCompositeTypeCode(node)
+	if container == nil && parentCode == "" {
+		return nil, false, nil
+	}
+	if container == nil {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题缺少子题容器结构")
+	}
+	parentID, err := parseQuestionID(node)
+	if err != nil {
+		return nil, true, err
+	}
+	if containerID := strings.TrimSpace(container.attr("data")); containerID != "" && containerID != parentID {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题编号与容器不一致")
+	}
+	var fromInput string
+	hasParentAnswerInput := false
+	lowerParentAnswer := "answer" + strings.ToLower(parentID)
+	checkParentInputs := func(scope *htmlNode) {
+		if scope == nil {
+			return
+		}
+		scope.walk(func(item *htmlNode) bool {
+			if item.tag != "input" && item.tag != "textarea" {
+				return true
+			}
+			for _, value := range []string{item.attr("id"), item.attr("name")} {
+				lower := strings.ToLower(strings.TrimSpace(value))
+				if lower == "answertype"+strings.ToLower(parentID) && fromInput == "" {
+					fromInput = strings.TrimSpace(item.attr("value"))
+				}
+				if lower == lowerParentAnswer {
+					hasParentAnswerInput = true
+				}
+			}
+			return true
+		})
+	}
+	checkParentInputs(node)
+	if !hasParentAnswerInput || fromInput == "" {
+		checkParentInputs(form)
+	}
+	if parentCode == "" {
+		parentCode = fromInput
+	}
+	if parentCode == "" || (fromInput != "" && fromInput != parentCode) {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题父题型与表单不一致")
+	}
+	if !hasParentAnswerInput {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题缺少父级聚合提交字段")
+	}
+
+	parentTitleNode := node.first(func(item *htmlNode) bool {
+		return item.hasClass("Zy_TItle") && !nodeIsDescendant(item, container)
+	})
+	parentTitle := ""
+	if parentTitleNode != nil {
+		parentTitle = htmlNodeText(parentTitleNode)
+	}
+	skipComposite := func(item *htmlNode) bool {
+		return item == container || item.hasClass("readComprehensionQues")
+	}
+	var sharedImages []string
+	var sharedAudios []workAudioRef
+	if parentTitleNode != nil {
+		sharedImages = collectNodeImageSources(parentTitleNode, skipComposite)
+		sharedAudios, err = collectNodeAudioRefs(parentTitleNode, baseURL, skipComposite)
+		if err != nil {
+			return nil, true, err
+		}
+	} else {
+		sharedImages = collectNodeImageSources(node, skipComposite)
+		sharedAudios, err = collectNodeAudioRefs(node, baseURL, skipComposite)
+		if err != nil {
+			return nil, true, err
+		}
+	}
+
+	var childNodes []*htmlNode
+	container.walk(func(item *htmlNode) bool {
+		if item != container && item.hasClass("readCompreHensionItem") {
+			childNodes = append(childNodes, item)
+			return false
+		}
+		return true
+	})
+	if len(childNodes) == 0 {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题未识别到可作答小题")
+	}
+	if len(childNodes) > maxWorkQuestions {
+		return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题数量超出限制")
+	}
+
+	readingClass := "readingItem" + parentID
+	specs := make([]compositeQuestionSpec, 0, len(childNodes))
+	seenChild := map[string]bool{}
+	for _, child := range childNodes {
+		itemList := child.firstByClass(readingClass)
+		if itemList == nil {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题缺少作答列表")
+		}
+		childID := strings.TrimSpace(itemList.attr("itemid"))
+		childCodeRaw := strings.TrimSpace(itemList.attr("qtype"))
+		qtid := strings.TrimSpace(itemList.attr("data"))
+		var hiddenChildID, hiddenChildType string
+		child.walk(func(item *htmlNode) bool {
+			if item.tag != "input" {
+				return true
+			}
+			switch strings.ToLower(strings.TrimSpace(item.attr("name"))) {
+			case "readcomprehension-childid":
+				hiddenChildID = strings.TrimSpace(item.attr("value"))
+			case "readcomprehension-childtype":
+				hiddenChildType = strings.TrimSpace(item.attr("value"))
+			}
+			return true
+		})
+		if childID == "" {
+			childID = hiddenChildID
+		} else if hiddenChildID != "" && hiddenChildID != childID {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题编号不一致")
+		}
+		if childCodeRaw == "" {
+			childCodeRaw = hiddenChildType
+		} else if hiddenChildType != "" && hiddenChildType != childCodeRaw {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题题型不一致")
+		}
+		if !safeWorkToken(childID) || seenChild[childID] {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题编号无效或重复")
+		}
+		seenChild[childID] = true
+		if qtid == "" {
+			qtid = parentID + childID
+		}
+		if qtid != parentID+childID || !safeWorkToken(qtid) {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题小题字段前缀异常")
+		}
+		childCodeInt, convErr := strconv.Atoi(childCodeRaw)
+		if convErr != nil || childCodeInt < 0 || childCodeInt > 4 {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题包含尚未支持的小题题型")
+		}
+		kind, err := workTypeFromCode(childCodeRaw)
+		if err != nil {
+			return nil, true, err
+		}
+
+		// 小题题干取小题容器内排除选项/填空作答列表后的文本。
+		var childTitleBuilder strings.Builder
+		var appendChildStem func(*htmlNode)
+		appendChildStem = func(cur *htmlNode) {
+			if cur == nil || cur == itemList || cur.tag == "script" || cur.tag == "style" || cur.tag == "input" || cur.tag == "textarea" {
+				return
+			}
+			block := htmlBlockTags[cur.tag]
+			if block {
+				childTitleBuilder.WriteByte(' ')
+			}
+			childTitleBuilder.WriteString(cur.text)
+			for _, sub := range cur.children {
+				appendChildStem(sub)
+			}
+			if block {
+				childTitleBuilder.WriteByte(' ')
+			}
+		}
+		appendChildStem(child)
+		childStem := cleanWorkText(childTitleBuilder.String())
+		fullTitle := childStem
+		if parentTitle != "" && childStem != "" {
+			fullTitle = parentTitle + "\n" + childStem
+		} else if parentTitle != "" {
+			fullTitle = parentTitle
+		}
+		if fullTitle == "" || len(fullTitle) > 16384 {
+			return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合题题干为空或超出限制")
+		}
+
+		options, err := parseWorkOptions(child, qtid, kind.Kind)
+		if err != nil {
+			return nil, true, err
+		}
+		blanks, err := parseWorkBlanks(child, form, qtid, kind.Kind)
+		if err != nil {
+			return nil, true, err
+		}
+		if kind.Kind == "completion" {
+			blankNumID := strings.ToLower("blankNum" + qtid)
+			declaredBlankNum := 0
+			child.walk(func(item *htmlNode) bool {
+				if item.tag == "input" && strings.ToLower(strings.TrimSpace(item.attr("id"))) == blankNumID {
+					if parsed, parseErr := strconv.Atoi(strings.TrimSpace(item.attr("value"))); parseErr == nil && parsed > 0 {
+						declaredBlankNum = parsed
+					}
+					return false
+				}
+				return true
+			})
+			if declaredBlankNum > 0 && declaredBlankNum != blanks.Count {
+				return nil, true, learning.Fail(learning.FailureCapabilityMissing, "复合填空小题空位数量不一致")
+			}
+		}
+		answerField := ""
+		if kind.Kind == "shortanswer" {
+			field, fieldErr := parseWorkAnswerField(child, qtid, disabled)
+			if fieldErr != nil {
+				return nil, true, fieldErr
+			}
+			answerField = field
+		}
+
+		childImages := collectNodeImageSources(child, nil)
+		mergedImages := make([]string, 0, len(sharedImages)+len(childImages))
+		seenImg := map[string]bool{}
+		for _, src := range append(append([]string(nil), sharedImages...), childImages...) {
+			if !seenImg[src] {
+				seenImg[src] = true
+				mergedImages = append(mergedImages, src)
+			}
+		}
+
+		childAudios, err := collectNodeAudioRefs(child, baseURL, nil)
+		if err != nil {
+			return nil, true, err
+		}
+		mergedAudios := make([]workAudioRef, 0, len(sharedAudios)+len(childAudios))
+		seenAud := map[string]bool{}
+		for _, ref := range append(append([]workAudioRef(nil), sharedAudios...), childAudios...) {
+			key := ref.cacheKey()
+			if !seenAud[key] {
+				seenAud[key] = true
+				mergedAudios = append(mergedAudios, ref)
+			}
+		}
+
+		specs = append(specs, compositeQuestionSpec{
+			ParentID:   parentID,
+			ParentCode: parentCode,
+			ChildID:    childID,
+			ChildQTID:  qtid,
+			ChildCode:  childCodeInt,
+			Kind:       kind,
+			Title:      fullTitle,
+			Options:    options,
+			Blanks:     blanks,
+			AnswerName: answerField,
+			ImageURLs:  mergedImages,
+			AudioRefs:  mergedAudios,
+		})
+	}
+	return specs, true, nil
 }
 
 func firstWorkValue(values url.Values, names ...string) string {

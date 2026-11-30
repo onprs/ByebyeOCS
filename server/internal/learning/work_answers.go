@@ -70,12 +70,9 @@ func MapWorkAnswer(question WorkQuestion, raw string) (WorkAnswer, error) {
 		if question.Blanks < 1 || question.Blanks > 64 {
 			return result, Fail(FailureInvalidTask, "填空题的空格数量不明确")
 		}
-		values := []string{raw}
-		if question.Blanks > 1 {
-			values = strings.Split(raw, "#")
-			if len(values) != question.Blanks {
-				return result, Fail(FailureAnswerUnavailable, "填空答案数量与平台空格数量不一致")
-			}
+		values, ok := splitCompletionValues(question, raw)
+		if !ok || len(values) != question.Blanks {
+			return result, Fail(FailureAnswerUnavailable, "填空答案数量与平台空格数量不一致")
 		}
 		for i, value := range values {
 			values[i] = strings.TrimSpace(value)
@@ -101,7 +98,105 @@ func judgementValue(raw string) (string, bool) {
 	}
 }
 
-var labelledWorkAnswer = regexp.MustCompile(`(?is)^\s*([A-Z])(?:\s*[.．、:：)）]\s*|\s+)(.+?)\s*$`)
+var (
+	completionIndexPrefix  = regexp.MustCompile(`^(?:第\s*[0-9一二三四五六七八九十]+\s*空\s*[:：]\s*|空\s*[0-9]+\s*[:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)`)
+	completionBlankPattern = regexp.MustCompile(`(?:_{2,}|（\s*）|\(\s*\))`)
+	completionTrailingMeta = regexp.MustCompile(`\s*[（(][0-9]+(?:\.[0-9]+)?\s*分[）)]\s*$`)
+)
+
+func splitLabelledWorkAnswer(raw string) (string, string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", false
+	}
+	for _, pair := range [][2]string{{"[", "]"}, {"【", "】"}, {"(", ")"}, {"（", "）"}} {
+		if strings.HasPrefix(s, pair[0]) {
+			afterOpen := strings.TrimSpace(strings.TrimPrefix(s, pair[0]))
+			if len(afterOpen) >= 1 && (afterOpen[0] >= 'A' && afterOpen[0] <= 'Z' || afterOpen[0] >= 'a' && afterOpen[0] <= 'z') {
+				label := strings.ToUpper(afterOpen[:1])
+				afterLabel := strings.TrimSpace(afterOpen[1:])
+				if strings.HasPrefix(afterLabel, pair[1]) {
+					rest := strings.TrimSpace(strings.TrimPrefix(afterLabel, pair[1]))
+					rest = strings.TrimLeft(rest, " \t.．、:：")
+					if rest != "" {
+						return label, rest, true
+					}
+				}
+			}
+		}
+	}
+	if s[0] < 'A' || (s[0] > 'Z' && s[0] < 'a') || s[0] > 'z' {
+		return "", "", false
+	}
+	label := strings.ToUpper(s[:1])
+	rest := s[1:]
+	if rest == "" {
+		return "", "", false
+	}
+	first, size := utf8.DecodeRuneInString(rest)
+	switch {
+	case unicode.IsSpace(first) || strings.ContainsRune(".．、:：)）]", first):
+		rest = strings.TrimSpace(rest[size:])
+		rest = strings.TrimLeft(rest, " \t.．、:：")
+	case first == '（' || first == '(':
+	default:
+		return "", "", false
+	}
+	if rest == "" {
+		return "", "", false
+	}
+	return label, rest, true
+}
+
+func unwrapOuterParens(value string) string {
+	value = strings.TrimSpace(value)
+	for {
+		if strings.HasPrefix(value, "（") && strings.HasSuffix(value, "）") {
+			inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(value, "（"), "）"))
+			if inner != "" && balancedParens(inner) {
+				value = inner
+				continue
+			}
+		}
+		if strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")") {
+			inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(value, "("), ")"))
+			if inner != "" && balancedParens(inner) {
+				value = inner
+				continue
+			}
+		}
+		break
+	}
+	return value
+}
+
+func balancedParens(value string) bool {
+	depth := 0
+	for _, r := range value {
+		switch r {
+		case '(', '（', '[', '【', '{':
+			depth++
+		case ')', '）', ']', '】', '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+func canonicalOptionFormula(value string) string {
+	unwrapped := unwrapOuterParens(answerText(value))
+	var builder strings.Builder
+	for _, r := range unwrapped {
+		if unicode.IsSpace(r) || r == '^' {
+			continue
+		}
+		builder.WriteRune(unicode.ToLower(r))
+	}
+	return builder.String()
+}
 
 func matchBareWorkLabel(options []WorkOption, label string) (string, bool) {
 	value := ""
@@ -132,15 +227,27 @@ func matchWorkOption(options []WorkOption, raw string) (string, bool) {
 		}
 	}
 	if len(matched) == 0 {
-		if prefix := labelledWorkAnswer.FindStringSubmatch(raw); len(prefix) == 3 {
-			labelValue, labelKnown := matchBareWorkLabel(options, prefix[1])
+		if prefLabel, prefBody, ok := splitLabelledWorkAnswer(raw); ok {
+			labelValue, labelKnown := matchBareWorkLabel(options, prefLabel)
+			restRaw := unwrapOuterParens(prefBody)
 			for _, option := range options {
 				text := option.Text
-				if part := labelledWorkAnswer.FindStringSubmatch(text); len(part) == 3 && (strings.EqualFold(part[1], option.Label) || strings.EqualFold(part[1], option.Value)) {
-					text = part[2]
+				if optLabel, optBody, hasOptPrefix := splitLabelledWorkAnswer(text); hasOptPrefix && (strings.EqualFold(optLabel, option.Label) || strings.EqualFold(optLabel, option.Value)) {
+					text = optBody
 				}
-				equal := answerText(text) == answerText(prefix[2])
-				if wanted, ok := judgementValue(prefix[2]); ok {
+				equal := answerText(text) == answerText(prefBody) || answerText(text) == answerText(restRaw)
+				if !equal && canonicalOptionFormula(text) != "" && canonicalOptionFormula(text) == canonicalOptionFormula(restRaw) {
+					uniqueFormula := true
+					targetFormula := canonicalOptionFormula(restRaw)
+					for _, other := range options {
+						if other.Value != option.Value && canonicalOptionFormula(other.Text) == targetFormula {
+							uniqueFormula = false
+							break
+						}
+					}
+					equal = uniqueFormula
+				}
+				if wanted, ok := judgementValue(restRaw); ok {
 					if actual, known := judgementValue(text); known {
 						equal = actual == wanted
 					}
@@ -155,6 +262,155 @@ func matchWorkOption(options []WorkOption, raw string) (string, bool) {
 		return "", false
 	}
 	return matched[0], true
+}
+
+func splitOutsideParens(raw string, isSep func(rune) bool) []string {
+	var parts []string
+	var cur strings.Builder
+	depth := 0
+	for _, r := range raw {
+		switch r {
+		case '(', '（', '[', '【', '{':
+			depth++
+			cur.WriteRune(r)
+		case ')', '）', ']', '】', '}':
+			if depth > 0 {
+				depth--
+			}
+			cur.WriteRune(r)
+		default:
+			if depth == 0 && isSep(r) {
+				parts = append(parts, cur.String())
+				cur.Reset()
+				continue
+			}
+			cur.WriteRune(r)
+		}
+	}
+	parts = append(parts, cur.String())
+	return parts
+}
+
+func extractStemBlankPrefixes(title string, blanks int) []string {
+	if blanks <= 1 || strings.TrimSpace(title) == "" {
+		return nil
+	}
+	cleanedTitle := strings.TrimSpace(completionTrailingMeta.ReplaceAllString(strings.TrimSpace(title), ""))
+	var segments []string
+	if matches := completionBlankPattern.FindAllStringIndex(cleanedTitle, -1); len(matches) == blanks {
+		prev := 0
+		for _, loc := range matches {
+			segments = append(segments, cleanedTitle[prev:loc[0]])
+			prev = loc[1]
+		}
+	} else {
+		// 超星部分填空题空位在纯文本中表现为空格（如“不靠近 ，不接触 。”或“图（a）为 ，图（b）为 ”）。
+		clauseParts := strings.FieldsFunc(cleanedTitle, func(r rune) bool {
+			return strings.ContainsRune("，,；;。：:？?!！\n", r)
+		})
+		nonEmpty := make([]string, 0, len(clauseParts))
+		for _, item := range clauseParts {
+			if strings.TrimSpace(item) != "" {
+				nonEmpty = append(nonEmpty, item)
+			}
+		}
+		if len(nonEmpty) >= blanks {
+			segments = nonEmpty[len(nonEmpty)-blanks:]
+		}
+	}
+	if len(segments) != blanks {
+		return nil
+	}
+	prefixes := make([]string, blanks)
+	for i, seg := range segments {
+		seg = strings.TrimSpace(seg)
+		if idx := strings.LastIndexAny(seg, "，,；;。：:？?!！\n"); idx >= 0 {
+			seg = strings.TrimSpace(seg[idx+1:])
+		}
+		for _, lead := range []string{"其中", "则", "分别为", "分为", "是"} {
+			if strings.HasPrefix(seg, lead) && len(seg) > len(lead) {
+				trimmed := strings.TrimSpace(strings.TrimPrefix(seg, lead))
+				if trimmed != "" {
+					seg = trimmed
+				}
+			}
+		}
+		if len([]rune(seg)) >= 2 && len([]rune(seg)) <= 16 {
+			prefixes[i] = seg
+		}
+	}
+	return prefixes
+}
+
+func normalizeCompletionParts(parts []string, prefixes []string, trimTrailingPeriod bool) ([]string, bool) {
+	out := make([]string, len(parts))
+	for i, part := range parts {
+		v := strings.TrimSpace(part)
+		if stripped := strings.TrimSpace(completionIndexPrefix.ReplaceAllString(v, "")); stripped != "" {
+			v = stripped
+		}
+		if i == len(parts)-1 && trimTrailingPeriod {
+			v = strings.TrimSpace(strings.TrimSuffix(v, "。"))
+		}
+		if i < len(prefixes) && prefixes[i] != "" && strings.HasPrefix(v, prefixes[i]) {
+			rest := strings.TrimSpace(strings.TrimPrefix(v, prefixes[i]))
+			if rest != "" {
+				v = rest
+			}
+		}
+		if strings.ContainsAny(v, "\r\n") || v == "" {
+			return nil, false
+		}
+		out[i] = v
+	}
+	return out, true
+}
+
+func splitCompletionValues(question WorkQuestion, raw string) ([]string, bool) {
+	if question.Blanks == 1 {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+			return nil, false
+		}
+		return []string{trimmed}, true
+	}
+	// 显式含 # 时严格按 # 分隔，不回退到自然标点，防止“甲#”类残缺答案误通过。
+	if strings.Contains(raw, "#") {
+		parts := strings.Split(raw, "#")
+		if len(parts) != question.Blanks {
+			return nil, false
+		}
+		return normalizeCompletionParts(parts, nil, false)
+	}
+
+	prefixes := extractStemBlankPrefixes(question.Title, question.Blanks)
+	separators := []func(rune) bool{
+		func(r rune) bool { return r == '\n' },
+		func(r rune) bool { return r == '；' || r == ';' },
+		func(r rune) bool { return r == '、' },
+		func(r rune) bool { return r == '，' || r == ',' },
+	}
+	for _, sep := range separators {
+		parts := splitOutsideParens(strings.ReplaceAll(raw, "\r\n", "\n"), sep)
+		if len(parts) == question.Blanks {
+			if cleaned, ok := normalizeCompletionParts(parts, prefixes, true); ok {
+				return cleaned, true
+			}
+		}
+	}
+	// 双空题常出现“铁芯和绕组”式无标点并列回答；仅在恰好单次出现连词时拆分。
+	if question.Blanks == 2 {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "。"))
+		for _, conj := range []string{"和", "与"} {
+			if strings.Count(trimmed, conj) == 1 {
+				left, right, _ := strings.Cut(trimmed, conj)
+				if cleaned, ok := normalizeCompletionParts([]string{left, right}, prefixes, true); ok {
+					return cleaned, true
+				}
+			}
+		}
+	}
+	return nil, false
 }
 
 func matchMultipleOptions(options []WorkOption, raw string) ([]string, bool) {

@@ -662,9 +662,7 @@ class _PlanEditorSheetState extends ConsumerState<PlanEditorSheet> {
                     DropdownMenuItem(
                       value: offering.id,
                       child: Text(
-                        offering.supportsImages
-                            ? '${offering.displayName} · 支持图片题'
-                            : offering.displayName,
+                        '${offering.displayName}${offering.mediaSupportSuffix}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 14, color: colors.text),
@@ -720,6 +718,12 @@ class _PlanEditorSheetState extends ConsumerState<PlanEditorSheet> {
                 fontSize: 12,
                 height: 1.5,
               ),
+            ),
+            const SizedBox(height: 10),
+            const InlineNotice(
+              icon: Icons.info_outline,
+              message:
+                  '限时、限次及限播次数的测验将自动读取、作答并提交一次，会消耗平台作答或播放次数；口语录音与必传附件题型会自动停止并转待处理。听力音频题沿用当前所选作答方式。',
             ),
           ],
         ],

@@ -3939,6 +3939,7 @@ components:
           - request_unknown
           - upstream_rate_limited
           - vision_unsupported
+          - audio_unsupported
           - questions_policy_validator_not_configured
           description: 稳定错误码；内部异常统一为 internal_error
         message:
@@ -8136,6 +8137,7 @@ components:
             enum:
             - text
             - vision
+            - audio
         default:
           type: boolean
         sort_order:
@@ -8201,6 +8203,7 @@ components:
             enum:
             - text
             - vision
+            - audio
         default:
           type: boolean
         sort_order:
@@ -8286,6 +8289,11 @@ components:
           items:
             type: string
           maxItems: 32
+        audios:
+          type: array
+          items:
+            type: string
+          maxItems: 16
       additionalProperties: false
       required:
       - title
@@ -8342,6 +8350,9 @@ components:
         type:
           type: string
         image_count:
+          type: integer
+          minimum: 0
+        audio_count:
           type: integer
           minimum: 0
       additionalProperties: false

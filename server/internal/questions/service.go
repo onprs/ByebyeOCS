@@ -148,18 +148,22 @@ type Options struct {
 	// nil 时保持 AutomaticCharging 的静态语义。
 	AutomaticChargingAllowed func(context.Context) (bool, error)
 	MaxInputTokens           int
-	// 预估上界额外计入每张图片的输入/转述输出 token，避免图片题预占不足。
-	ImageInputTokens            int
-	CaptionOutputTokensPerImage int
-	CacheScopeSecret            []byte
-	AllowSharedCache            bool
-	MaxOutputTokens             int
-	MaxImages                   int
-	MaxImageBytes               int64
-	MaxImagePixels              int64
-	MaxRequestBytes             int64
-	ForkTimeout                 time.Duration
-	Now                         func() time.Time
+	// 预估上界额外计入每张图片的输入/转述输出 token 与每段音频的输入/转写输出 token，避免多模态题预占不足。
+	ImageInputTokens               int
+	CaptionOutputTokensPerImage    int
+	AudioInputTokens               int
+	TranscribeOutputTokensPerAudio int
+	CacheScopeSecret               []byte
+	AllowSharedCache               bool
+	MaxOutputTokens                int
+	MaxImages                      int
+	MaxImageBytes                  int64
+	MaxImagePixels                 int64
+	MaxAudios                      int
+	MaxAudioBytes                  int64
+	MaxRequestBytes                int64
+	ForkTimeout                    time.Duration
+	Now                            func() time.Time
 }
 
 // Billing 由账本模块实现；三个方法都必须在调用方事务内执行。
@@ -170,23 +174,27 @@ type Billing interface {
 }
 
 type Service struct {
-	pool          *pgxpool.Pool
-	fork          ForkClient
-	billing       Billing
-	auto          bool
-	autoGate      func(context.Context) (bool, error)
-	maxInput      int
-	imageInput    int
-	captionOutput int
-	scopeKey      []byte
-	shared        bool
-	maxOut        int
-	maxImg        int
-	maxBytes      int64
-	maxPix        int64
-	maxBody       int64
-	timeout       time.Duration
-	now           func() time.Time
+	pool             *pgxpool.Pool
+	fork             ForkClient
+	billing          Billing
+	auto             bool
+	autoGate         func(context.Context) (bool, error)
+	maxInput         int
+	imageInput       int
+	captionOutput    int
+	audioInput       int
+	transcribeOutput int
+	scopeKey         []byte
+	shared           bool
+	maxOut           int
+	maxImg           int
+	maxBytes         int64
+	maxPix           int64
+	maxAudios        int
+	maxAudioBytes    int64
+	maxBody          int64
+	timeout          time.Duration
+	now              func() time.Time
 
 	recoveryMu sync.Mutex
 	recovery   RecoveryStats
@@ -223,6 +231,14 @@ func New(pool *pgxpool.Pool, options Options) (*Service, error) {
 	if maxPixels == 0 {
 		maxPixels = 16000000
 	}
+	maxAudios := options.MaxAudios
+	if maxAudios == 0 {
+		maxAudios = 4
+	}
+	maxAudioBytes := options.MaxAudioBytes
+	if maxAudioBytes == 0 {
+		maxAudioBytes = 12 << 20
+	}
 	maxBody := options.MaxRequestBytes
 	if maxBody == 0 {
 		maxBody = 30 << 20
@@ -252,6 +268,17 @@ func New(pool *pgxpool.Pool, options Options) (*Service, error) {
 	if imageInput < 0 || captionOutput < 0 {
 		return nil, fault.New("validation_failed", "图片 token 预算无效")
 	}
+	audioInput := options.AudioInputTokens
+	if audioInput == 0 {
+		audioInput = 4096
+	}
+	transcribeOutput := options.TranscribeOutputTokensPerAudio
+	if transcribeOutput == 0 {
+		transcribeOutput = 1536
+	}
+	if audioInput < 0 || transcribeOutput < 0 {
+		return nil, fault.New("validation_failed", "音频 token 预算无效")
+	}
 	if maxOut < 1 || maxOut > 32768 {
 		return nil, fault.New("validation_failed", "题库输出预算上限无效")
 	}
@@ -261,6 +288,9 @@ func New(pool *pgxpool.Pool, options Options) (*Service, error) {
 	if maxBytes < 1 || maxPixels < 1 {
 		return nil, fault.New("validation_failed", "题库图片限制无效")
 	}
+	if maxAudios < 1 || maxAudios > 16 || maxAudioBytes < 1 {
+		return nil, fault.New("validation_failed", "题库音频限制无效")
+	}
 	if timeout < time.Second {
 		return nil, fault.New("validation_failed", "题库服务超时过短")
 	}
@@ -268,8 +298,10 @@ func New(pool *pgxpool.Pool, options Options) (*Service, error) {
 		pool: pool, fork: options.Fork, billing: options.Billing,
 		auto: options.AutomaticCharging, autoGate: options.AutomaticChargingAllowed, maxInput: maxInput,
 		imageInput: imageInput, captionOutput: captionOutput,
+		audioInput: audioInput, transcribeOutput: transcribeOutput,
 		scopeKey: secret, shared: options.AllowSharedCache,
-		maxOut: maxOut, maxImg: maxImages, maxBytes: maxBytes, maxPix: maxPixels, maxBody: maxBody,
+		maxOut: maxOut, maxImg: maxImages, maxBytes: maxBytes, maxPix: maxPixels,
+		maxAudios: maxAudios, maxAudioBytes: maxAudioBytes, maxBody: maxBody,
 		timeout: timeout, now: func() time.Time { return now().UTC() },
 	}, nil
 }
@@ -310,6 +342,7 @@ type QueryInput struct {
 		Options string   `json:"options"`
 		Type    string   `json:"type"`
 		Images  []string `json:"images"`
+		Audios  []string `json:"audios,omitempty"`
 	} `json:"question"`
 	Budget struct {
 		MaxOutputTokens int `json:"max_output_tokens"`
@@ -415,8 +448,79 @@ func fingerprint(userID string, input QueryInput) string {
 }
 
 type imageValidation struct {
-	Count  int
-	Digest string
+	Count       int
+	Digest      string
+	AudioCount  int
+	AudioDigest string
+}
+
+func sniffInlineAudioMagic(data []byte) bool {
+	if len(data) < 12 {
+		return false
+	}
+	switch {
+	case bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE")):
+		return true
+	case bytes.HasPrefix(data, []byte("ID3")):
+		return true
+	case bytes.HasPrefix(data, []byte("OggS")):
+		return true
+	case bytes.HasPrefix(data, []byte("fLaC")):
+		return true
+	case bytes.Equal(data[4:8], []byte("ftyp")):
+		return true
+	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return true
+	case data[0] == 0xFF && (data[1]&0xF6) == 0xF0:
+		return true
+	case data[0] == 0xFF && (data[1]&0xE0) == 0xE0:
+		versionBits := (data[1] >> 3) & 0x03
+		layerBits := (data[1] >> 1) & 0x03
+		bitrateIndex := (data[2] >> 4) & 0x0F
+		sampleRateIndex := (data[2] >> 2) & 0x03
+		return versionBits != 0x01 && layerBits != 0x00 && bitrateIndex != 0x00 && bitrateIndex != 0x0F && sampleRateIndex != 0x03
+	default:
+		return false
+	}
+}
+
+func validateAudios(title, options string, audios []string, maxAudios int, maxBytes int64) (int, string, error) {
+	if len(audios) > maxAudios {
+		return 0, "", fault.New("validation_failed", fmt.Sprintf("音频数量不能超过 %d 段", maxAudios))
+	}
+	markers := regexp.MustCompile(`\[音频([1-9][0-9]*)\]`).FindAllStringSubmatch(title+"\n"+options, -1)
+	for _, marker := range markers {
+		var index int
+		_, _ = fmt.Sscanf(marker[1], "%d", &index)
+		if index < 1 || index > len(audios) {
+			return 0, "", fault.New("validation_failed", "音频标记缺少对应音频数据")
+		}
+	}
+	if len(audios) == 0 {
+		return 0, "", nil
+	}
+	hash := sha256.New()
+	for i, raw := range audios {
+		header, encoded, ok := strings.Cut(raw, ",")
+		header = strings.ToLower(strings.TrimSpace(header))
+		if !ok || !strings.HasPrefix(header, "data:audio/") || !strings.HasSuffix(header, ";base64") {
+			return 0, "", fault.New("validation_failed", "音频必须使用 Base64 data URL")
+		}
+		encoded = strings.TrimSpace(encoded)
+		if encoded == "" || int64(len(encoded)) > (maxBytes/3+1)*4+64 {
+			return 0, "", fault.New("validation_failed", "音频超过体积上限")
+		}
+		data, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || int64(len(data)) > maxBytes {
+			return 0, "", fault.New("validation_failed", "音频数据无效或超过体积上限")
+		}
+		if !sniffInlineAudioMagic(data) {
+			return 0, "", fault.New("validation_failed", "音频格式不符合要求")
+		}
+		fmt.Fprintf(hash, "%d:%d:", len(data), i+1)
+		hash.Write(data)
+	}
+	return len(audios), hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func validateImages(title, options string, images []string, maxImages int, maxBytes, maxPixels int64) (imageValidation, error) {
@@ -490,7 +594,17 @@ func (s *Service) validateQuery(input *QueryInput) (imageValidation, error) {
 			input.Budget.MaxOutputTokens = s.maxOut
 		}
 	}
-	return validateImages(input.Question.Title, input.Question.Options, input.Question.Images, s.maxImg, s.maxBytes, s.maxPix)
+	validated, err := validateImages(input.Question.Title, input.Question.Options, input.Question.Images, s.maxImg, s.maxBytes, s.maxPix)
+	if err != nil {
+		return imageValidation{}, err
+	}
+	audioCount, audioDigest, err := validateAudios(input.Question.Title, input.Question.Options, input.Question.Audios, s.maxAudios, s.maxAudioBytes)
+	if err != nil {
+		return imageValidation{}, err
+	}
+	validated.AudioCount = audioCount
+	validated.AudioDigest = audioDigest
+	return validated, nil
 }
 
 // Quote 是价格计算事实；状态区分未定价、明确免费和已报价。
@@ -587,9 +701,13 @@ func priceUsageDetailed(pricing *OfferingPricing, inputTokens, outputTokens, cac
 }
 
 func (s *Service) estimateQuote(offering *Offering, outputBudget, imageCount int) (Quote, error) {
+	return s.estimateQuoteWithMedia(offering, outputBudget, imageCount, 0)
+}
+
+func (s *Service) estimateQuoteWithMedia(offering *Offering, outputBudget, imageCount, audioCount int) (Quote, error) {
 	// 预留按输入侧最高费率覆盖整个输入上界，避免缓存创建价高于普通输入价时预占不足。
-	inputBound := int64(s.maxInput) + int64(imageCount)*int64(s.imageInput)
-	outputBound := int64(outputBudget) + int64(imageCount)*int64(s.captionOutput)
+	inputBound := int64(s.maxInput) + int64(imageCount)*int64(s.imageInput) + int64(audioCount)*int64(s.audioInput)
+	outputBound := int64(outputBudget) + int64(imageCount)*int64(s.captionOutput) + int64(audioCount)*int64(s.transcribeOutput)
 	return priceUsageDetailed(offering.Pricing, inputBound, outputBound, 0, 0, "ceil", true)
 }
 

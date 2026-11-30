@@ -236,7 +236,10 @@ func validateWorkSheet(sheet WorkSheet) error {
 		return Fail(FailureCapabilityMissing, "本次试卷题目数量不在支持范围")
 	}
 	seen := map[string]bool{}
+	seenImages := map[string]bool{}
+	seenAudios := map[string]bool{}
 	totalImageBytes := 0
+	totalAudioBytes := 0
 	for _, question := range sheet.Questions {
 		if question.ID == "" || len(question.ID) > 128 || seen[question.ID] || strings.TrimSpace(question.Title) == "" {
 			return Fail(FailureInvalidTask, "平台题目编号或内容无效")
@@ -263,9 +266,30 @@ func validateWorkSheet(sheet WorkSheet) error {
 			return Fail(FailureCapabilityMissing, "单题图片数量超出支持范围")
 		}
 		for _, image := range question.Images {
+			if image.ID != "" && seenImages[image.ID] {
+				continue
+			}
+			if image.ID != "" {
+				seenImages[image.ID] = true
+			}
 			totalImageBytes += len(image.Base64)
 			if totalImageBytes > (16<<20)*4/3+8 {
 				return Fail(FailureCapabilityMissing, "试卷图片总体积超出支持范围")
+			}
+		}
+		if len(question.Audios) > 4 {
+			return Fail(FailureCapabilityMissing, "单题音频数量超出支持范围")
+		}
+		for _, audio := range question.Audios {
+			if audio.ID != "" && seenAudios[audio.ID] {
+				continue
+			}
+			if audio.ID != "" {
+				seenAudios[audio.ID] = true
+			}
+			totalAudioBytes += len(audio.Base64)
+			if totalAudioBytes > (24<<20)*4/3+64 {
+				return Fail(FailureCapabilityMissing, "试卷音频总体积超出支持范围")
 			}
 		}
 		labels, values := map[string]bool{}, map[string]bool{}

@@ -24,8 +24,8 @@ const (
 	maxWorkImageTotalBytes   = 16 << 20
 	maxWorkImageSide         = 4096
 	maxWorkImagePixels       = 12_000_000
-	maxWorkImagesPerQuestion = 6
-	maxWorkImagesPerSheet    = 24
+	maxWorkImagesPerQuestion = 8
+	maxWorkImagesPerSheet    = 32
 )
 
 type workImageRef struct {
@@ -63,7 +63,10 @@ func workImageReference(source string) (workImageRef, error) {
 		target.Scheme = "https"
 		target.Host = host
 	}
-	if target.Scheme != "https" || target.User != nil || target.Fragment != "" {
+	// 平台富文本粘贴图片常附带 #FromChaoxingStudy 等页面锚点，HTTP 请求不发送锚点，规范化时剥离。
+	target.Fragment = ""
+	target.RawFragment = ""
+	if target.Scheme != "https" || target.User != nil {
 		return workImageRef{}, learning.Fail(learning.FailureCapabilityMissing, "测验图片地址不在允许范围")
 	}
 	// 内部引用标识按完整 URL 区分；试卷指纹另按实际图片内容计算。

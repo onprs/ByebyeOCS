@@ -16,6 +16,13 @@ type WorkImage struct {
 	Base64   string
 }
 
+// WorkAudio 是取题时读取的受限音频；内容不写入日志或提交状态表。
+type WorkAudio struct {
+	ID       string
+	MIMEType string
+	Base64   string
+}
+
 // WorkQuestion 是平台题目的标准表示，ID 与答题顺序均来自当前试卷。
 type WorkQuestion struct {
 	ID      string
@@ -24,6 +31,7 @@ type WorkQuestion struct {
 	Options []WorkOption
 	Blanks  int
 	Images  []WorkImage
+	Audios  []WorkAudio
 }
 
 // WorkSheet 的指纹覆盖题目、选项和当前答题机会，用于防止错卷提交。

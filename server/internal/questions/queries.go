@@ -20,7 +20,7 @@ import (
 const queryColumns = `id, user_id::text, idempotency_key, request_fingerprint, offering_id::text,
 	offering_public_id, offering_display_name, COALESCE(offering_provider_ref, ''), mode, cache_scope,
 	scope_key_hash, COALESCE(question_title, ''),
-	COALESCE(question_options, ''), question_type, image_count, status, COALESCE(answer, ''), cache_hit,
+	COALESCE(question_options, ''), question_type, image_count, audio_count, status, COALESCE(answer, ''), cache_hit,
 	COALESCE(cache_entry_id, ''), cache_created_at, usage, pricing, billing_state,
 	COALESCE(billing_hold_id, ''), reserved_minor, content_expired,
 	COALESCE(error_code, ''), fork_request_id, version, created_at, updated_at, completed_at, fork_cache_policy`
@@ -64,6 +64,7 @@ type queryRecord struct {
 	QuestionOptions     string
 	QuestionType        string
 	ImageCount          int
+	AudioCount          int
 	Status              string
 	Answer              string
 	CacheHit            bool
@@ -90,7 +91,7 @@ func scanQuery(row pgx.Row) (*queryRecord, error) {
 	err := row.Scan(&q.ID, &q.UserID, &q.IdempotencyKey, &q.Fingerprint, &q.OfferingID,
 		&q.OfferingPublicID, &q.OfferingDisplayName, &q.OfferingProviderRef, &q.Mode, &q.CacheScope,
 		&q.ScopeKeyHash, &q.QuestionTitle,
-		&q.QuestionOptions, &q.QuestionType, &q.ImageCount, &q.Status, &q.Answer, &q.CacheHit,
+		&q.QuestionOptions, &q.QuestionType, &q.ImageCount, &q.AudioCount, &q.Status, &q.Answer, &q.CacheHit,
 		&q.CacheEntryID, &q.CacheCreatedAt, &q.Usage, &q.Pricing, &q.BillingState,
 		&q.BillingHoldID, &q.ReservedMinor, &q.ContentExpired,
 		&q.ErrorCode, &q.ForkRequestID, &q.Version, &q.CreatedAt, &q.UpdatedAt, &q.CompletedAt, &cachePolicy)
@@ -164,6 +165,7 @@ type QuestionView struct {
 	Options    string `json:"options"`
 	Type       string `json:"type"`
 	ImageCount int    `json:"image_count"`
+	AudioCount int    `json:"audio_count,omitempty"`
 }
 
 type QueryView struct {
@@ -204,7 +206,7 @@ func buildQueryView(q *queryRecord) QueryView {
 	view := QueryView{
 		ID: q.ID, Status: q.Status, Mode: q.Mode,
 		Model:          ModelRef{OfferingID: q.OfferingPublicID, DisplayName: q.OfferingDisplayName},
-		Question:       QuestionView{Title: q.QuestionTitle, Options: q.QuestionOptions, Type: q.QuestionType, ImageCount: q.ImageCount},
+		Question:       QuestionView{Title: q.QuestionTitle, Options: q.QuestionOptions, Type: q.QuestionType, ImageCount: q.ImageCount, AudioCount: q.AudioCount},
 		ContentExpired: expired,
 		Cache:          CacheView{Hit: q.CacheHit},
 		Answer:         q.Answer, Usage: usage,
@@ -273,12 +275,12 @@ func (s *Service) insertPendingQuery(ctx context.Context, queryID string, actorI
 	tag, err := s.pool.Exec(ctx, `INSERT INTO public.question_queries
 		(id, user_id, idempotency_key, request_fingerprint, offering_id, offering_public_id, offering_display_name,
 		 offering_provider_ref, mode, cache_scope, scope_key_hash, question_title, question_options, question_type,
-		 image_count, status, usage, pricing, billing_state, fork_request_id, fork_cache_policy,budget_output_tokens)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'pending','{}','{}','pending',$1,$16,$17)
+		 image_count, audio_count, status, usage, pricing, billing_state, fork_request_id, fork_cache_policy, budget_output_tokens)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pending','{}','{}','pending',$1,$17,$18)
 		ON CONFLICT (user_id, idempotency_key) DO NOTHING`,
 		queryID, actorID, idem, fp, offering.ID, offering.PublicID, offering.DisplayName,
 		offering.ProviderRef, input.Mode, input.CacheScope, scopeHash, input.Question.Title,
-		input.Question.Options, input.Question.Type, images.Count, string(cachePolicy), input.Budget.MaxOutputTokens)
+		input.Question.Options, input.Question.Type, images.Count, images.AudioCount, string(cachePolicy), input.Budget.MaxOutputTokens)
 	if err != nil {
 		return false, nil, err
 	}
@@ -414,7 +416,7 @@ func forkRequestFor(queryID string, offering *Offering, input QueryInput, scopeK
 	return ForkAnswerRequest{
 		RequestID: queryID, ModelOfferingID: offering.ProviderRef, Mode: input.Mode,
 		CacheScope: input.CacheScope, CacheScopeKey: scopeKey,
-		Question:    ForkQuestion{Title: input.Question.Title, Options: input.Question.Options, Type: input.Question.Type, Images: input.Question.Images},
+		Question:    ForkQuestion{Title: input.Question.Title, Options: input.Question.Options, Type: input.Question.Type, Images: input.Question.Images, Audios: input.Question.Audios},
 		Budget:      ForkBudget{MaxOutputTokens: input.Budget.MaxOutputTokens},
 		CachePolicy: forkCachePolicyFor(offering),
 	}
@@ -446,7 +448,7 @@ func (s *Service) dispatchQuery(ctx context.Context, queryID, userID string, off
 		// 原尝试没有形成预占（收费关闭/未定价/免费）：保留原不收费决定，不再新开预占。
 		estimate, holdID, reservedMinor, err = s.persistFrozenBilling(ctx, queryID, frozen.quote, billingKey)
 	default:
-		estimate, holdID, reservedMinor, err = s.prepareBilling(ctx, queryID, userID, offering, input.Budget.MaxOutputTokens, imageCount, billingKey)
+		estimate, holdID, reservedMinor, err = s.prepareBillingWithMedia(ctx, queryID, userID, offering, input.Budget.MaxOutputTokens, imageCount, len(input.Question.Audios), billingKey)
 	}
 	if err != nil {
 		code, _ := fault.Describe(err)
@@ -585,7 +587,7 @@ func (s *Service) finishWithForkResponse(ctx context.Context, c answerCompletion
 		}
 		return defaultState
 	}
-	if err := normalizeForkResponse(&response, queryID, offering.ProviderRef, c.request.Mode, s.maxImg+1); err != nil {
+	if err := normalizeForkResponse(&response, queryID, offering.ProviderRef, c.request.Mode, s.maxImg+s.maxAudios+1); err != nil {
 		view, finalizeErr := s.finalizeQuery(ctx, queryID, userID, finalizeInput{
 			Status: "needs_review", ErrorCode: "invalid_fork_response", Estimate: estimate,
 			Quote: estimate, HoldID: holdID, ReservedMinor: reservedMinor, BillingKey: c.billingKey,
@@ -1030,7 +1032,7 @@ func (s *Service) resumeQuery(ctx context.Context, q *queryRecord, fp string, in
 	request := ForkAnswerRequest{
 		RequestID: q.ID, ModelOfferingID: q.OfferingProviderRef, Mode: q.Mode,
 		CacheScope: q.CacheScope, CacheScopeKey: scopeKey,
-		Question:    ForkQuestion{Title: input.Question.Title, Options: input.Question.Options, Type: input.Question.Type, Images: input.Question.Images},
+		Question:    ForkQuestion{Title: input.Question.Title, Options: input.Question.Options, Type: input.Question.Type, Images: input.Question.Images, Audios: input.Question.Audios},
 		Budget:      ForkBudget{MaxOutputTokens: input.Budget.MaxOutputTokens},
 		CachePolicy: q.ForkCachePolicy,
 	}
@@ -1045,7 +1047,8 @@ func (s *Service) resumeQuery(ctx context.Context, q *queryRecord, fp string, in
 func matchesRecoveryInput(q *queryRecord, input QueryInput) bool {
 	return q.Mode == input.Mode && q.CacheScope == input.CacheScope &&
 		q.QuestionTitle == input.Question.Title && q.QuestionOptions == input.Question.Options &&
-		q.QuestionType == input.Question.Type && q.ImageCount == len(input.Question.Images)
+		q.QuestionType == input.Question.Type && q.ImageCount == len(input.Question.Images) &&
+		q.AudioCount == len(input.Question.Audios)
 }
 
 func parsePricingSnapshot(raw []byte) pricingSnapshot {
@@ -1147,7 +1150,7 @@ func (s *Service) createQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input QueryInput
-	limit := int64(s.maxImg)*(s.maxBytes*4/3+8) + 2<<20
+	limit := int64(s.maxImg)*(s.maxBytes*4/3+8) + int64(s.maxAudios)*(s.maxAudioBytes*4/3+64) + 2<<20
 	if limit > s.maxBody {
 		limit = s.maxBody
 	}
@@ -1224,7 +1227,11 @@ func resolvedBillingKey(queryID, stored string) string {
 
 // prepareBilling 在任何 fork/LLM 调用前完成价格快照和预算预占。
 func (s *Service) prepareBilling(ctx context.Context, queryID, userID string, offering *Offering, outputBudget, imageCount int, billingKey string) (Quote, string, int64, error) {
-	estimate, err := s.estimateQuote(offering, outputBudget, imageCount)
+	return s.prepareBillingWithMedia(ctx, queryID, userID, offering, outputBudget, imageCount, 0, billingKey)
+}
+
+func (s *Service) prepareBillingWithMedia(ctx context.Context, queryID, userID string, offering *Offering, outputBudget, imageCount, audioCount int, billingKey string) (Quote, string, int64, error) {
+	estimate, err := s.estimateQuoteWithMedia(offering, outputBudget, imageCount, audioCount)
 	if err != nil {
 		return estimate, "", 0, err
 	}

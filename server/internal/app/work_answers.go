@@ -27,6 +27,12 @@ func (a *workAnswerer) AnswerWorkQuestion(ctx context.Context, userID, key strin
 	for _, item := range question.Images {
 		input.Question.Images = append(input.Question.Images, "data:"+item.MIMEType+";base64,"+item.Base64)
 	}
+	if len(question.Audios) > 0 {
+		input.Question.Audios = make([]string, 0, len(question.Audios))
+		for _, item := range question.Audios {
+			input.Question.Audios = append(input.Question.Audios, "data:"+item.MIMEType+";base64,"+item.Base64)
+		}
+	}
 	budget, budgetErr := a.questions.WorkOutputBudget(ctx, userID, key, policy.ModelOfferingID)
 	if budgetErr != nil {
 		return learning.WorkQueryResult{}, learning.Fail(learning.FailureTransient, "题库模型预算暂不可用")
