@@ -78,6 +78,9 @@ node scripts/dev.mjs --flutter /path/to/flutter --flutter-device linux
 node scripts/dev.mjs --keep-db
 node scripts/dev.mjs down              # 手动停止后台开发数据库
 
+# 只读复用已有主服务与题库配置文件（保留既有数据库、模型与接入配置并挂载全栈热重载）
+node scripts/dev.mjs --db external --server-config /path/to/server.yaml --tiku-config /path/to/ocs-tiku-fork.json
+
 # 保留数据库业务数据，仅重新生成默认开发配置文件
 node scripts/dev.mjs --reinit-config
 

@@ -34,8 +34,10 @@ import {
 import { watchTree } from './dev/watcher.mjs'
 import {
   buildServerRuntimeEnv,
+  buildTikuRuntimeEnv,
   ensureDevAdminAccount,
   ensureTikuPanelHash,
+  hasTunFakeIPInterface,
   prepareWorkspaceConfigs,
 } from './dev/workspace.mjs'
 
@@ -270,6 +272,9 @@ async function runUp(options, logger) {
 
   try {
     const paths = prepareWorkspaceConfigs(options, logger)
+    if (hasTunFakeIPInterface()) {
+      logger.info('dev', '检测到本机 TUN Fake-IP 网卡（198.18.0.0/15），已在开发模式自动放行白名单平台与题库上游连接（私网拦截保持不变）')
+    }
 
     if (options.modules.db) {
       dbState = await ensureDatabase(options, logger)
@@ -291,6 +296,7 @@ async function runUp(options, logger) {
         serveArgs: ['serve', '-config', paths.tikuConfig],
         migrateArgs: ['migrate', '-config', paths.tikuConfig],
         readyUrl: `http://127.0.0.1:${options.ports.tiku}/readyz`,
+        envProvider: () => buildTikuRuntimeEnv(),
         watchRoots: [tikuDir],
         watchMatch: (file) => {
           const resolved = path.resolve(file)
@@ -303,7 +309,7 @@ async function runUp(options, logger) {
           }
           return /\.(go|sql|mod|sum|html|css|js)$/i.test(resolved)
         },
-        beforeFirstServe: (binPath) => ensureTikuPanelHash(binPath, paths, logger),
+        beforeFirstServe: paths.externalTikuConfig ? null : (binPath) => ensureTikuPanelHash(binPath, paths, logger),
         logger,
       })
 
@@ -358,7 +364,7 @@ async function runUp(options, logger) {
           if (file.endsWith('_test.go')) return false
           return /\.(go|sql|mod|sum|json|yaml|yml)$/i.test(file)
         },
-        afterFirstMigrate: (binPath) => ensureDevAdminAccount(binPath, paths, serverEnv(), logger),
+        afterFirstMigrate: paths.externalServerConfig ? null : (binPath) => ensureDevAdminAccount(binPath, paths, serverEnv(), logger),
         logger,
       })
 

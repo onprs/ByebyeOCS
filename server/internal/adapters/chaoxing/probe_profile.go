@@ -33,6 +33,7 @@ type ProfileProbeOptions struct {
 	Runtime            *runtimeconfig.Learning
 	Timeout            time.Duration
 	MaxResponseBytes   int64
+	AllowFakeIP        bool
 
 	// 仅隔离测试使用，不导出给生产接线。
 	allowPrivateNetworks bool
@@ -78,6 +79,7 @@ func NewProfileSubjectProbe(options ProfileProbeOptions) (*ProfileSubjectProbe, 
 	httpOptions := httpOptions{
 		AllowedHosts: options.AllowedHosts, MinRequestInterval: options.MinRequestInterval,
 		Timeout: options.Timeout, MaxResponseBytes: options.MaxResponseBytes,
+		AllowFakeIP:          options.AllowFakeIP,
 		allowPrivateNetworks: options.allowPrivateNetworks, newClient: options.newClient,
 	}
 	if err := normalizeOptions(&httpOptions); err != nil {

@@ -3,9 +3,28 @@
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import { IS_WINDOWS, runCommand, writePrivateFile } from './process.mjs'
+
+// 检测本机是否存在 TUN Fake-IP（198.18.0.0/15）虚拟网卡，供本地 development 模式自动适配。
+export function hasTunFakeIPInterface() {
+  try {
+    const interfaces = os.networkInterfaces()
+    for (const entries of Object.values(interfaces)) {
+      if (!entries) continue
+      for (const info of entries) {
+        if ((info.family === 'IPv4' || info.family === 4) && (info.address.startsWith('198.18.') || info.address.startsWith('198.19.'))) {
+          return true
+        }
+      }
+    }
+  } catch {
+    // 忽略网卡读取失败
+  }
+  return false
+}
 
 export const DEV_ADMIN_USERNAME = 'dev-admin'
 export const DEV_PANEL_USERNAME = 'dev-maintainer'
@@ -52,8 +71,10 @@ export function workspacePaths(options) {
     dataDir: path.join(stateDir, 'data'),
     logsDir: path.join(stateDir, 'logs'),
     secretsDir,
-    serverConfig: path.join(stateDir, 'server.yaml'),
-    tikuConfig: path.join(stateDir, 'ocs-tiku-fork.json'),
+    serverConfig: options.serverConfig || path.join(stateDir, 'server.yaml'),
+    tikuConfig: options.tikuConfig || path.join(stateDir, 'ocs-tiku-fork.json'),
+    externalServerConfig: Boolean(options.serverConfig),
+    externalTikuConfig: Boolean(options.tikuConfig),
     appKeyFile: path.join(secretsDir, 'application-v1.key'),
     identityKeyFile: path.join(secretsDir, 'identity.key'),
     mainDsnFile: path.join(secretsDir, 'main-database.dsn'),
@@ -89,8 +110,13 @@ export function prepareWorkspaceConfigs(options, logger) {
   ensureSecretToken(paths.adminPasswordFile, 18)
   ensureSecretToken(paths.panelPasswordFile, 18)
 
-  // 生成主服务 server.yaml（首次或 --reinit-config 时写入；保留用户已有修改）
-  if (!fs.existsSync(paths.serverConfig) || options.reinitConfig) {
+  // 主服务配置：若传入 --server-config 直接复用不覆写；否则首次生成开发配置。
+  if (paths.externalServerConfig) {
+    if (!fs.existsSync(paths.serverConfig)) {
+      throw new Error(`指定的主服务配置文件不存在：${paths.serverConfig}`)
+    }
+    logger.info('dev', `使用外部主服务配置（只读复用）：${path.relative(options.repoRoot, paths.serverConfig)}`)
+  } else if (!fs.existsSync(paths.serverConfig) || options.reinitConfig) {
     const serverYaml = renderServerYaml(options, paths)
     writePrivateFile(paths.serverConfig, serverYaml)
     logger.info('dev', `已生成主服务开发配置：${path.relative(options.repoRoot, paths.serverConfig)}`)
@@ -98,9 +124,14 @@ export function prepareWorkspaceConfigs(options, logger) {
     logger.info('dev', `复用已有主服务开发配置：${path.relative(options.repoRoot, paths.serverConfig)}`)
   }
 
-  // 生成或轻量同步题库服务 ocs-tiku-fork.json（保留用户已配置的供应商、模型与设置）
+  // 题库配置：若传入 --tiku-config 直接复用不覆写；否则首次生成并按需同步端口与面板来源。
   if (options.modules.tiku) {
-    if (!fs.existsSync(paths.tikuConfig) || options.reinitConfig) {
+    if (paths.externalTikuConfig) {
+      if (!fs.existsSync(paths.tikuConfig)) {
+        throw new Error(`指定的题库配置文件不存在：${paths.tikuConfig}`)
+      }
+      logger.info('dev', `使用外部题库配置（只读复用）：${path.relative(options.repoRoot, paths.tikuConfig)}`)
+    } else if (!fs.existsSync(paths.tikuConfig) || options.reinitConfig) {
       const tikuJson = buildDefaultTikuConfig(options)
       writePrivateFile(paths.tikuConfig, `${JSON.stringify(tikuJson, null, 2)}\n`)
       logger.info('dev', `已生成题库开发配置：${path.relative(options.repoRoot, paths.tikuConfig)}`)
@@ -283,6 +314,17 @@ export function buildServerRuntimeEnv(options) {
     env.BYEBYEOCS_DEV_LOGIN = '1'
   } else {
     delete env.BYEBYEOCS_DEV_LOGIN
+  }
+  if (hasTunFakeIPInterface()) {
+    env.BYEBYEOCS_ALLOW_FAKE_IP = 'true'
+  }
+  return env
+}
+
+export function buildTikuRuntimeEnv() {
+  const env = { ...process.env }
+  if (hasTunFakeIPInterface()) {
+    env.OCS_TIKU_ALLOW_FAKE_IP = '1'
   }
   return env
 }

@@ -74,6 +74,11 @@ test('CLI 参数解析：默认端口、偏移、模块筛选与冲突校验', (
   const external = parseCliArgs(['--main-dsn', 'postgres://a:b@127.0.0.1:5432/db?sslmode=disable'], { repoRoot, env: {} })
   assert.equal(external.dbMode, 'external')
 
+  const externalCfg = parseCliArgs(['--server-config', 'custom/server.yaml', '--tiku-config', 'custom/tiku.json'], { repoRoot, env: {} })
+  assert.equal(externalCfg.dbMode, 'external')
+  assert.equal(externalCfg.serverConfig, path.resolve(repoRoot, 'custom/server.yaml'))
+  assert.equal(externalCfg.tikuConfig, path.resolve(repoRoot, 'custom/tiku.json'))
+
   assert.throws(
     () => parseCliArgs(['--user-port', '5187', '--admin-port', '5187'], { repoRoot, env: {} }),
     /端口冲突/

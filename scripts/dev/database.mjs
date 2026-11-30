@@ -162,13 +162,15 @@ export async function ensureDatabase(options, logger) {
 
   // 1. 外部数据库模式
   if (options.dbMode === 'external') {
+    const usingExternalServerCfg = Boolean(options.serverConfig)
+    const usingExternalTikuCfg = Boolean(options.tikuConfig)
     const mainDsn = options.mainDsn || (fs.existsSync(mainDsnFile) ? fs.readFileSync(mainDsnFile, 'utf8').trim() : '')
     const tikuDsn = options.tikuDsn || (fs.existsSync(tikuDsnFile) ? fs.readFileSync(tikuDsnFile, 'utf8').trim() : '')
-    if (options.modules.server && !mainDsn) {
-      throw new Error('external 数据库模式需要提供 --main-dsn（或设置 BYEBYEOCS_DEV_MAIN_DSN）')
+    if (options.modules.server && !usingExternalServerCfg && !mainDsn) {
+      throw new Error('external 数据库模式需要提供 --main-dsn（或 --server-config 指定已有配置）')
     }
-    if (options.modules.tiku && !tikuDsn) {
-      throw new Error('external 数据库模式且启用题库时，需要提供独立的 --tiku-dsn（或设置 BYEBYEOCS_DEV_TIKU_DSN）')
+    if (options.modules.tiku && !usingExternalTikuCfg && !tikuDsn) {
+      throw new Error('external 数据库模式且启用题库时，需要提供独立的 --tiku-dsn（或 --tiku-config 指定已有配置）')
     }
     if (mainDsn) writePrivateFile(mainDsnFile, `${mainDsn}\n`)
     if (tikuDsn) writePrivateFile(tikuDsnFile, `${tikuDsn}\n`)

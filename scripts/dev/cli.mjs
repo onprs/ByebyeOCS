@@ -35,6 +35,8 @@ export const HELP_TEXT = `ByebyeOCS 一键全栈热重载开发调试脚本（�
   --pg-image <image>              Docker PostgreSQL 镜像（默认优先复用本地 16/17 镜像，否则 postgres:17-alpine）
   --main-dsn <url>                使用外部主库 PostgreSQL DSN（自动切换为 external 数据库模式）
   --tiku-dsn <url>                使用外部题库 PostgreSQL DSN
+  --server-config <path>          复用已有主服务 YAML 配置文件（不覆写原文件，按环境变量注入本次监听与来源）
+  --tiku-config <path>            复用已有题库 JSON 配置文件（不覆写原文件，保留既有模型、提供商与账号）
   --client-mode <auto|flutter|static|off>
                                   用户端模式（默认 auto：有 Flutter 启动热重载，否则回落静态构建产物）
   --flutter <path>                指定 Flutter 可执行文件路径（也可设置 FLUTTER 环境变量）
@@ -123,6 +125,8 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     pgImage: env.BYEBYEOCS_DEV_PG_IMAGE || '',
     mainDsn: env.BYEBYEOCS_DEV_MAIN_DSN || '',
     tikuDsn: env.BYEBYEOCS_DEV_TIKU_DSN || '',
+    serverConfig: env.BYEBYEOCS_DEV_SERVER_CONFIG ? path.resolve(repoRoot, env.BYEBYEOCS_DEV_SERVER_CONFIG) : '',
+    tikuConfig: env.BYEBYEOCS_DEV_TIKU_CONFIG ? path.resolve(repoRoot, env.BYEBYEOCS_DEV_TIKU_CONFIG) : '',
     clientMode: env.BYEBYEOCS_DEV_CLIENT_MODE || 'auto',
     flutterBin: env.FLUTTER || '',
     flutterDevice: env.BYEBYEOCS_DEV_FLUTTER_DEVICE || 'web-server',
@@ -200,6 +204,12 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
       case '--tiku-dsn':
         options.tikuDsn = readVal().trim()
         break
+      case '--server-config':
+        options.serverConfig = path.resolve(repoRoot, readVal().trim())
+        break
+      case '--tiku-config':
+        options.tikuConfig = path.resolve(repoRoot, readVal().trim())
+        break
       case '--client-mode':
         options.clientMode = readVal().trim().toLowerCase()
         break
@@ -253,7 +263,7 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     }
   }
 
-  if (options.mainDsn || options.tikuDsn) {
+  if (options.mainDsn || options.tikuDsn || options.serverConfig || options.tikuConfig) {
     if (options.dbMode === 'auto') {
       options.dbMode = 'external'
     }

@@ -51,8 +51,10 @@ type Learning struct {
 	ExecutionEvidenceReference string `yaml:"execution_evidence_reference"`
 	// DevelopmentExecutionAuthorized 只允许本地维护环境在 development 模式显式开启真实执行。
 	DevelopmentExecutionAuthorized bool `yaml:"development_execution_authorized,omitempty"`
-	GlobalConcurrency              int  `yaml:"global_concurrency"`
-	AccountConcurrency             int  `yaml:"account_concurrency"`
+	// AllowFakeIP 仅允许 development 模式在本地 TUN Fake-IP（198.18.0.0/15）网络下访问白名单平台域名；生产模式拒绝启用。
+	AllowFakeIP        bool `yaml:"allow_fake_ip,omitempty"`
+	GlobalConcurrency  int  `yaml:"global_concurrency"`
+	AccountConcurrency int  `yaml:"account_concurrency"`
 	// RequestInterval 控制同一平台适配器相邻上游请求的最小间隔；默认 300ms。
 	RequestInterval time.Duration `yaml:"request_interval"`
 	// RequestIntervalFloor 是自适应提速的下限；0 表示取 RequestInterval 的一半。
@@ -136,7 +138,7 @@ func applyRuntimeEnv(cfg *Config, lookup LookupEnv) error {
 		key    string
 		target *bool
 	}{
-		{"BYEBYEOCS_AUTH_ENABLED", &cfg.Auth.Enabled}, {"BYEBYEOCS_COOKIE_SECURE", &cfg.Auth.CookieSecure}, {"BYEBYEOCS_LEARNING_ENABLED", &cfg.Learning.Enabled}, {"BYEBYEOCS_EXECUTION_ENABLED", &cfg.Learning.ExecutionEnabled},
+		{"BYEBYEOCS_AUTH_ENABLED", &cfg.Auth.Enabled}, {"BYEBYEOCS_COOKIE_SECURE", &cfg.Auth.CookieSecure}, {"BYEBYEOCS_LEARNING_ENABLED", &cfg.Learning.Enabled}, {"BYEBYEOCS_EXECUTION_ENABLED", &cfg.Learning.ExecutionEnabled}, {"BYEBYEOCS_ALLOW_FAKE_IP", &cfg.Learning.AllowFakeIP},
 		{"BYEBYEOCS_PAYMENTS_ENABLED", &cfg.Payments.Enabled}, {"BYEBYEOCS_CHARGING_ENABLED", &cfg.Payments.ChargingEnabled}, {"BYEBYEOCS_TIKU_ENABLED", &cfg.Questions.Enabled},
 	} {
 		if value, ok := lookup(entry.key); ok {
@@ -255,6 +257,9 @@ func validateRuntime(cfg *Config) error {
 	}
 	if cfg.Storage.DataDir == "" {
 		return invalid("必须配置数据目录")
+	}
+	if cfg.Learning.AllowFakeIP && cfg.Mode != "development" {
+		return invalid("TUN Fake-IP 兼容只允许在 development 模式启用")
 	}
 	if cfg.Learning.GlobalConcurrency < 1 || cfg.Learning.GlobalConcurrency > 256 || cfg.Learning.AccountConcurrency < 1 || cfg.Learning.AccountConcurrency > cfg.Learning.GlobalConcurrency {
 		return invalid("学习并发限额无效（全局与单账号上限 1–256）")

@@ -40,30 +40,36 @@ func defaultDependencies(cfg config.Config) (Dependencies, error) {
 	} else if enabled {
 		result.Verifier = localVerifier
 	} else if cfg.Learning.Enabled {
+		allowFakeIP := cfg.Mode == "development" && cfg.Learning.AllowFakeIP
 		var probe chaoxing.SubjectProbe
 		if strings.EqualFold(strings.TrimSpace(cfg.Learning.SubjectProbeFormat), "profile") {
 			profile, err := chaoxing.NewProfileSubjectProbe(chaoxing.ProfileProbeOptions{
 				Enabled: true, AccountURL: cfg.Learning.SubjectProbeURL, SchoolURL: cfg.Learning.SchoolProbeURL,
 				Namespace: cfg.Learning.SubjectNamespace, EvidenceRef: cfg.Learning.AuthorizationReference,
 				TTL: time.Duration(cfg.Learning.SubjectTTLHours) * time.Hour, Runtime: result.Settings,
+				AllowFakeIP: allowFakeIP,
 			})
 			if err != nil {
 				return result, fault.New("config_invalid", "账户资料探针配置无效")
 			}
 			probe = profile
 		} else {
-			jsonProbe, err := chaoxing.NewJSONSubjectProbe(chaoxing.JSONProbeOptions{Enabled: true, Endpoint: cfg.Learning.SubjectProbeURL, Method: cfg.Learning.SubjectProbeMethod, Namespace: cfg.Learning.SubjectNamespace, EvidenceRef: cfg.Learning.AuthorizationReference, SubjectPath: cfg.Learning.SubjectPath, ExpiresAtPath: cfg.Learning.SessionExpiryPath, ExpiresAtFormat: cfg.Learning.SessionExpiryFormat, DisplayNamePath: cfg.Learning.DisplayNamePath, SchoolPath: cfg.Learning.SchoolPath, Runtime: result.Settings})
+			jsonProbe, err := chaoxing.NewJSONSubjectProbe(chaoxing.JSONProbeOptions{Enabled: true, Endpoint: cfg.Learning.SubjectProbeURL, Method: cfg.Learning.SubjectProbeMethod, Namespace: cfg.Learning.SubjectNamespace, EvidenceRef: cfg.Learning.AuthorizationReference, SubjectPath: cfg.Learning.SubjectPath, ExpiresAtPath: cfg.Learning.SessionExpiryPath, ExpiresAtFormat: cfg.Learning.SessionExpiryFormat, DisplayNamePath: cfg.Learning.DisplayNamePath, SchoolPath: cfg.Learning.SchoolPath, Runtime: result.Settings, AllowFakeIP: allowFakeIP})
 			if err != nil {
 				return result, fault.New("config_invalid", "可信平台会话探针配置无效")
 			}
 			probe = jsonProbe
 		}
-		verifier, err := chaoxing.NewVerifier(chaoxing.VerifierOptions{Enabled: true, LoginEnabled: true, ReadOnlyAuthorized: true, Namespace: cfg.Learning.SubjectNamespace, EvidenceRef: cfg.Learning.AuthorizationReference, SubjectProbe: probe})
+		verifierOpts := chaoxing.VerifierOptions{Enabled: true, LoginEnabled: true, ReadOnlyAuthorized: true, Namespace: cfg.Learning.SubjectNamespace, EvidenceRef: cfg.Learning.AuthorizationReference, SubjectProbe: probe}
+		verifierOpts.AllowFakeIP = allowFakeIP
+		verifier, err := chaoxing.NewVerifier(verifierOpts)
 		if err != nil {
 			return result, fault.New("config_invalid", "平台登录验证器配置无效")
 		}
 		result.Verifier = authbridge.AuthVerifier{Verifier: verifier}
-		platform, err := chaoxing.NewPlatform(chaoxing.Options{ReadOnlyEnabled: true, RequestInterval: cfg.Learning.RequestInterval, DiscoverConcurrency: cfg.Learning.ChapterConcurrency, Runtime: result.Settings})
+		platformOpts := chaoxing.Options{ReadOnlyEnabled: true, RequestInterval: cfg.Learning.RequestInterval, DiscoverConcurrency: cfg.Learning.ChapterConcurrency, Runtime: result.Settings}
+		platformOpts.AllowFakeIP = allowFakeIP
+		platform, err := chaoxing.NewPlatform(platformOpts)
 		if err != nil {
 			return result, fault.New("config_invalid", "原生课程读取适配配置无效")
 		}
@@ -80,7 +86,9 @@ func buildExecutor(cfg config.Config, settings *runtimeconfig.Learning) (learnin
 	if !cfg.Learning.ExecutionEnabled {
 		return nil, nil
 	}
-	executor, err := chaoxing.NewHTTPExecutor(chaoxing.HTTPExecutorOptions{Enabled: true, Authorized: cfg.Learning.ExecutionEvidenceReference != "", Concurrency: 256, RequestInterval: cfg.Learning.RequestInterval, Runtime: settings})
+	execOpts := chaoxing.HTTPExecutorOptions{Enabled: true, Authorized: cfg.Learning.ExecutionEvidenceReference != "", Concurrency: 256, RequestInterval: cfg.Learning.RequestInterval, Runtime: settings}
+	execOpts.AllowFakeIP = cfg.Mode == "development" && cfg.Learning.AllowFakeIP
+	executor, err := chaoxing.NewHTTPExecutor(execOpts)
 	if err != nil {
 		return nil, fault.New("not_configured", "原生请求执行配置无效")
 	}

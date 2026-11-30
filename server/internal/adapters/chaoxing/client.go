@@ -57,6 +57,9 @@ type httpOptions struct {
 	MinRequestInterval time.Duration
 	Timeout            time.Duration
 	MaxResponseBytes   int64
+	// AllowFakeIP 仅在本地 development 模式显式开启，放行 RFC 2544 TUN Fake-IP（198.18.0.0/15），
+	// 仍严格校验白名单域名、HTTPS/TLS 证书及所有私网/回环/元数据拦截。
+	AllowFakeIP bool
 	// allowPrivateNetworks 与 newClient 只供隔离测试使用，不导出给生产接线。
 	allowPrivateNetworks bool
 	newClient            func(jar http.CookieJar) *http.Client
@@ -201,7 +204,7 @@ func (c *clientFactory) client(jar http.CookieJar) *http.Client {
 				return nil, errors.New("无法解析上游主机")
 			}
 			for _, address := range addresses {
-				if !c.options.allowPrivateNetworks && !isPublicAddress(address) {
+				if !c.options.allowPrivateNetworks && !isAllowedAddress(address, c.options.AllowFakeIP) {
 					continue
 				}
 				connection, err := dialer.DialContext(ctx, network, net.JoinHostPort(address.String(), port))
@@ -260,6 +263,15 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+var fakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
+func isAllowedAddress(address netip.Addr, allowFakeIP bool) bool {
+	if isPublicAddress(address) {
+		return true
+	}
+	return allowFakeIP && fakeIPPrefix.Contains(address.Unmap())
 }
 
 func isPublicAddress(address netip.Addr) bool {

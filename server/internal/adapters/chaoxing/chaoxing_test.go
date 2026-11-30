@@ -84,6 +84,19 @@ func TestPublicAddressValidation(t *testing.T) {
 	if !isPublicAddress(address) {
 		t.Fatal("公网地址被错误拒绝")
 	}
+	fakeIP, _ := netip.ParseAddr("198.18.1.132")
+	if isAllowedAddress(fakeIP, false) {
+		t.Fatal("默认模式不应放行 198.18.0.0/15")
+	}
+	if !isAllowedAddress(fakeIP, true) {
+		t.Fatal("显式开启 AllowFakeIP 时应放行 198.18.0.0/15")
+	}
+	for _, raw := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "::1"} {
+		privateAddr, _ := netip.ParseAddr(raw)
+		if isAllowedAddress(privateAddr, true) {
+			t.Fatalf("开启 AllowFakeIP 时仍应拒绝私网/回环地址: %s", raw)
+		}
+	}
 }
 
 func TestAllowedURLRestrictions(t *testing.T) {
