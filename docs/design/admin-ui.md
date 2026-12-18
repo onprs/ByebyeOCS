@@ -1,6 +1,6 @@
 # 管理员端与题库面板界面规范
 
-> **适用范围**：正式 React 管理员控制台（`apps/admin/`）与独立题库维护面板（`services/tiku/internal/platform/panel/`）的界面结构与交互设计规范。
+> **适用范围**：正式 React 管理员控制台（`apps/admin/`）与内嵌题库维护面板（`server/internal/tiku/panel/`）的界面结构与交互设计规范。
 
 ## 1. 管理员控制台整体布局
 

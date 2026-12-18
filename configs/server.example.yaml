@@ -62,10 +62,10 @@ payments:
 questions:
   enabled: false
   # 默认按用户隔离题库缓存；仅在确认共享范围后开启。是否真正命中共享缓存
-  # 还取决于题库服务自身的共享缓存开关。
+  # 还取决于内嵌题库配置中的共享缓存开关。
   allow_shared_cache: false
-  url: ""
-  token_file: ""
+  # 内嵌题库配置（包含提供商、上游模型、私密密钥路径与 /panel/ 维护面板设置）。
+  config_file: "tiku.json"
   timeout: 95s
   concurrency: 2
 

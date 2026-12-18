@@ -23,7 +23,6 @@ const PORTS = {
   admin: 5187 + PORT_OFFSET,
   serverUser: 8090 + PORT_OFFSET,
   serverAdmin: 8091 + PORT_OFFSET,
-  tiku: 8092 + PORT_OFFSET,
 }
 
 function httpGet(url, timeoutMs = 8000) {
@@ -54,9 +53,6 @@ async function runRound(roundName, verifyHotReload) {
   ]
   if (process.env.BYEBYEOCS_DEV_MAIN_DSN) {
     args.push('--main-dsn', process.env.BYEBYEOCS_DEV_MAIN_DSN)
-  }
-  if (process.env.BYEBYEOCS_DEV_TIKU_DSN) {
-    args.push('--tiku-dsn', process.env.BYEBYEOCS_DEV_TIKU_DSN)
   }
 
   const child = spawn(process.execPath, args, {
@@ -99,7 +95,6 @@ async function runRound(roundName, verifyHotReload) {
 
     const checks = [
       ['主服务就绪', `http://127.0.0.1:${PORTS.serverAdmin}/health/ready`],
-      ['题库就绪', `http://127.0.0.1:${PORTS.tiku}/readyz`],
       ['用户端同源能力', `http://127.0.0.1:${PORTS.user}/api/v1/capabilities`],
       ['管理端 Vite 页面', `http://127.0.0.1:${PORTS.admin}/`],
       ['管理端回环自动登录', `http://127.0.0.1:${PORTS.admin}/admin/api/v1/auth/session`],

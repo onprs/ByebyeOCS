@@ -16,10 +16,8 @@ ADMIN="$ROOT/apps/admin/dist"
 CLIENT="$ROOT/apps/client_flutter/build/web"
 BINARY_DIR=${BYEBYEOCS_BUNDLE_BIN_DIR:-$ROOT/build/bin}
 SERVER_BIN="$BINARY_DIR/byebyeocs"
-TIKU_BIN="$BINARY_DIR/ocs-tiku-fork"
 
 [[ -x "$SERVER_BIN" ]] || { printf '错误：缺少 %s，先执行 make server\n' "$SERVER_BIN" >&2; exit 1; }
-[[ -x "$TIKU_BIN" ]] || { printf '错误：缺少 %s，先执行 make tiku\n' "$TIKU_BIN" >&2; exit 1; }
 [[ -f "$ADMIN/index.html" ]] || { printf '错误：缺少管理员静态应用 %s\n' "$ADMIN" >&2; exit 1; }
 [[ -f "$CLIENT/index.html" ]] || { printf '错误：缺少 Flutter Web 静态应用 %s\n' "$CLIENT" >&2; exit 1; }
 
@@ -55,7 +53,6 @@ mkdir -p -- "$BUILD_DIR/bin" "$BUILD_DIR/apps/admin" "$BUILD_DIR/apps/client-web
   "$BUILD_DIR/configs" "$BUILD_DIR/deploy" "$BUILD_DIR/docs" "$BUILD_DIR/THIRD_PARTY_NOTICES"
 
 install -m 0755 "$SERVER_BIN" "$BUILD_DIR/bin/byebyeocs"
-install -m 0755 "$TIKU_BIN" "$BUILD_DIR/bin/ocs-tiku-fork"
 cp -a -- "$ADMIN/." "$BUILD_DIR/apps/admin/"
 cp -a -- "$CLIENT/." "$BUILD_DIR/apps/client-web/"
 cp -a -- "$ROOT/configs/." "$BUILD_DIR/configs/"
@@ -67,10 +64,6 @@ mkdir -p "$BUILD_DIR/api"
 cp -a -- "$ROOT/api/." "$BUILD_DIR/api/"
 cp -a -- "$ROOT/DESIGN.md" "$BUILD_DIR/DESIGN.md"
 python3 "$ROOT/scripts/collect-notices.py" "$BUILD_DIR/THIRD_PARTY_NOTICES" "$GOARCH"
-mkdir -p "$BUILD_DIR/THIRD_PARTY_NOTICES/ocs-tiku-fork"
-for notice in LICENSE README.md UPSTREAM.md; do
-  cp -a -- "$ROOT/services/tiku/$notice" "$BUILD_DIR/THIRD_PARTY_NOTICES/ocs-tiku-fork/$notice"
-done
 LICENSE_ENTRY=null
 PROJECT_LICENSE=not_declared
 if [[ -n "$LICENSE_FILE" ]]; then
@@ -103,11 +96,9 @@ fi
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || printf 'unknown')
 BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 MAIN_SCHEMA=$(find "$ROOT/server/internal/platform/postgres/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | sed -n 's/^0*\([0-9][0-9]*\)_.*/\1/p' | sort -n | tail -1)
-TIKU_SCHEMA=$(find "$ROOT/services/tiku/internal/platform/store/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | sed -n 's/^0*\([0-9][0-9]*\)_.*/\1/p' | sort -n | tail -1)
-[[ -n "$MAIN_SCHEMA" && -n "$TIKU_SCHEMA" ]] || { printf '错误：未找到数据库迁移版本，拒绝生成无效 release.json\n' >&2; exit 1; }
-TIKU_COMMIT=$(git -C "$ROOT/services/tiku" rev-parse HEAD)
+[[ -n "$MAIN_SCHEMA" ]] || { printf '错误：未找到数据库迁移版本，拒绝生成无效 release.json\n' >&2; exit 1; }
 cat >"$BUILD_DIR/release.json" <<EOF
-{"format":1,"version":"$VERSION","goos":"linux","goarch":"$GOARCH","commit":"$COMMIT","build_time":"$BUILD_TIME","main_schema":$MAIN_SCHEMA,"tiku_schema":$TIKU_SCHEMA,"tiku_repository":"https://github.com/onprs/ByebyeOCS-Tiku","tiku_commit":"$TIKU_COMMIT","project_license":"$PROJECT_LICENSE","license_file":$LICENSE_ENTRY,"third_party_notices":"THIRD_PARTY_NOTICES"}
+{"format":1,"version":"$VERSION","goos":"linux","goarch":"$GOARCH","commit":"$COMMIT","build_time":"$BUILD_TIME","main_schema":$MAIN_SCHEMA,"project_license":"$PROJECT_LICENSE","license_file":$LICENSE_ENTRY,"third_party_notices":"THIRD_PARTY_NOTICES"}
 EOF
 
 # 归档只包含公开产物，避免私有umask使专用服务用户无法读取清单或执行程序。

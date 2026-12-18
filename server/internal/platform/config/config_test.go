@@ -203,11 +203,13 @@ func TestQuestionsSharedCacheSetting(t *testing.T) {
 	cfg.Auth.IdentityKey[0] = 2
 	cfg.Auth.UserOrigin = "https://learn.example.test"
 	cfg.Auth.AdminOrigin = "https://admin.example.test"
-	cfg.Questions = Questions{
-		Enabled: true, AllowSharedCache: true, URL: "http://127.0.0.1:8092",
-		Token: strings.Repeat("k", 16), Timeout: 95 * time.Second, Concurrency: 2,
+	tikuPath := filepath.Join(t.TempDir(), "tiku.json")
+	if err := os.WriteFile(tikuPath, []byte(`{"models":[],"panel":{"enabled":false}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	// 启用共享缓存不需要主服务读取题库服务的私有配置；该事实由题库服务自行校验。
+	cfg.Questions = Questions{
+		Enabled: true, AllowSharedCache: true, ConfigFile: tikuPath, Timeout: 95 * time.Second, Concurrency: 2,
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("启用共享缓存未通过配置校验：%v", err)
 	}

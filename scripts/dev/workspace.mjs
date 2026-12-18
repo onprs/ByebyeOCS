@@ -72,14 +72,12 @@ export function workspacePaths(options) {
     logsDir: path.join(stateDir, 'logs'),
     secretsDir,
     serverConfig: options.serverConfig || path.join(stateDir, 'server.yaml'),
-    tikuConfig: options.tikuConfig || path.join(stateDir, 'ocs-tiku-fork.json'),
+    tikuConfig: options.tikuConfig || path.join(stateDir, 'tiku.json'),
     externalServerConfig: Boolean(options.serverConfig),
     externalTikuConfig: Boolean(options.tikuConfig),
     appKeyFile: path.join(secretsDir, 'application-v1.key'),
     identityKeyFile: path.join(secretsDir, 'identity.key'),
     mainDsnFile: path.join(secretsDir, 'main-database.dsn'),
-    tikuDsnFile: path.join(secretsDir, 'tiku-database.dsn'),
-    tikuTokenFile: path.join(secretsDir, 'tiku-service-token'),
     adminPasswordFile: path.join(secretsDir, 'dev-admin.password'),
     adminTotpFile: path.join(secretsDir, 'dev-admin-totp.json'),
     panelPasswordFile: path.join(secretsDir, 'panel-maintainer.password'),
@@ -87,7 +85,7 @@ export function workspacePaths(options) {
     flutterPidFile: path.join(stateDir, 'flutter.pid'),
     adminAssetsDir: path.join(options.repoRoot, 'apps', 'admin', 'dist'),
     clientAssetsDir: path.join(options.repoRoot, 'apps', 'client_flutter', 'build', 'web'),
-    tikuPanelAssetsDir: path.join(options.repoRoot, 'services', 'tiku', 'internal', 'platform', 'panel', 'assets'),
+    tikuPanelAssetsDir: path.join(options.repoRoot, 'server', 'internal', 'tiku', 'panel', 'assets'),
   }
 }
 
@@ -106,7 +104,6 @@ export function prepareWorkspaceConfigs(options, logger) {
 
   ensureBase64Key32(paths.appKeyFile)
   ensureBase64Key32(paths.identityKeyFile)
-  ensureSecretToken(paths.tikuTokenFile, 32)
   ensureSecretToken(paths.adminPasswordFile, 18)
   ensureSecretToken(paths.panelPasswordFile, 18)
 
@@ -211,8 +208,7 @@ payments:
 questions:
   enabled: ${tikuEnabled ? 'true' : 'false'}
   allow_shared_cache: false
-  url: ${yamlString(`http://127.0.0.1:${options.ports.tiku}`)}
-  token_file: "secrets/tiku-service-token"
+  config_file: ${yamlString(relativeUnix(paths.stateDir, paths.tikuConfig))}
   timeout: 95s
   concurrency: 4
 
@@ -229,10 +225,6 @@ operations:
 
 function buildDefaultTikuConfig(options) {
   return {
-    listen: `127.0.0.1:${options.ports.tiku}`,
-    database_dsn_file: 'secrets/tiku-database.dsn',
-    database_max_connections: 6,
-    service_token_file: 'secrets/tiku-service-token',
     default_model_id: '',
     caption_model_id: '',
     allow_loopback_upstreams: true,
@@ -272,22 +264,17 @@ function buildDefaultTikuConfig(options) {
 function syncTikuEndpointsIfNeeded(configPath, options, logger) {
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-    const desiredListen = `127.0.0.1:${options.ports.tiku}`
     const desiredOrigin = `http://127.0.0.1:${options.ports.admin}`
     let changed = false
-    if (parsed.listen !== desiredListen) {
-      parsed.listen = desiredListen
-      changed = true
-    }
     if (parsed.panel && parsed.panel.enabled && parsed.panel.origin !== desiredOrigin) {
       parsed.panel.origin = desiredOrigin
       changed = true
     }
     if (changed) {
       writePrivateFile(configPath, `${JSON.stringify(parsed, null, 2)}\n`)
-      logger.info('dev', '已同步题库开发配置的监听地址与面板来源（保留其余自定义项）')
+      logger.info('dev', '已同步内嵌题库开发配置的面板来源（保留其余自定义项）')
     } else {
-      logger.info('dev', `复用已有题库开发配置：${path.relative(options.repoRoot, configPath)}`)
+      logger.info('dev', `复用已有内嵌题库开发配置：${path.relative(options.repoRoot, configPath)}`)
     }
   } catch (err) {
     logger.warn('dev', `题库配置文件解析异常，保持原文件未覆盖：${err.message}`)
@@ -295,7 +282,8 @@ function syncTikuEndpointsIfNeeded(configPath, options, logger) {
 }
 
 // 为主服务运行期构造精准的环境变量覆盖，避免因本次命令行端口或开关覆写用户 server.yaml。
-export function buildServerRuntimeEnv(options) {
+export function buildServerRuntimeEnv(options, paths = null) {
+  const resolvedPaths = paths || workspacePaths(options)
   const env = {
     ...process.env,
     BYEBYEOCS_USER_LISTEN: `127.0.0.1:${options.ports.serverUser}`,
@@ -306,7 +294,7 @@ export function buildServerRuntimeEnv(options) {
   }
   if (options.modules.tiku) {
     env.BYEBYEOCS_TIKU_ENABLED = 'true'
-    env.BYEBYEOCS_TIKU_URL = `http://127.0.0.1:${options.ports.tiku}`
+    env.BYEBYEOCS_TIKU_CONFIG_FILE = resolvedPaths.tikuConfig
   } else {
     env.BYEBYEOCS_TIKU_ENABLED = 'false'
   }
@@ -317,27 +305,20 @@ export function buildServerRuntimeEnv(options) {
   }
   if (hasTunFakeIPInterface()) {
     env.BYEBYEOCS_ALLOW_FAKE_IP = 'true'
-  }
-  return env
-}
-
-export function buildTikuRuntimeEnv() {
-  const env = { ...process.env }
-  if (hasTunFakeIPInterface()) {
     env.OCS_TIKU_ALLOW_FAKE_IP = '1'
   }
   return env
 }
 
-// 确保题库维护员 bcrypt 密码哈希已生成（调用编译好的 ocs-tiku-fork panel-password）。
-export async function ensureTikuPanelHash(tikuBin, paths, logger) {
+// 确保题库维护员 bcrypt 密码哈希已生成（调用主服务子命令 byebyeocs panel-password）。
+export async function ensureTikuPanelHash(serverBin, paths, logger) {
   if (fs.existsSync(paths.panelHashFile) && fs.statSync(paths.panelHashFile).size > 20) {
     return
   }
   if (fs.existsSync(paths.panelHashFile)) {
     fs.rmSync(paths.panelHashFile, { force: true })
   }
-  const res = await runCommand(tikuBin, [
+  const res = await runCommand(serverBin, [
     'panel-password',
     '-out', paths.panelHashFile,
     '-password-file', paths.panelPasswordFile,

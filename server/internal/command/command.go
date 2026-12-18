@@ -47,6 +47,8 @@ func Run(ctx context.Context, args []string, lookup config.LookupEnv, stdout, st
 		return initializeConfig(remaining, stdout)
 	case "keys generate":
 		return generateKey(remaining, stdout)
+	case "panel-password":
+		return generatePanelPassword(remaining, stdout)
 	case "serve", "migrate up", "migrate status", "config check", "doctor", "admin create", "keys reencrypt":
 	default:
 		return fault.New("command_invalid", "命令不存在，使用 help 查看用法")
@@ -171,6 +173,7 @@ const helpText = `ByebyeOCS 服务与维护命令
   byebyeocs config check [参数]     校验配置，不连接数据库
   byebyeocs doctor [参数]           只读检查数据库连接和迁移
   byebyeocs admin create [参数]     通过私有文件创建管理员并配置 TOTP
+  byebyeocs panel-password [参数]   为内嵌题库维护面板生成 bcrypt 密码哈希文件
   byebyeocs keys generate [参数]    生成新的私有加密密钥文件
   byebyeocs keys reencrypt [参数]   按当前版本重封装密文，保留用户及钱包归属
   byebyeocs version                显示构建版本

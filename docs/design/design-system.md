@@ -1,13 +1,13 @@
 # 设计系统与共享令牌规范
 
-> **适用范围**：开发维护与三端界面设计基准，统一约束 Flutter 用户端（`apps/client_flutter/`）、React 管理员控制台（`apps/admin/`）与独立题库维护面板（`services/tiku/internal/platform/panel/`）。
+> **适用范围**：开发维护与三端界面设计基准，统一约束 Flutter 用户端（`apps/client_flutter/`）、React 管理员控制台（`apps/admin/`）与内嵌题库维护面板（`server/internal/tiku/panel/`）。
 
 ## 1. 单一事实源与代码生成流水线
 
 全平台视觉属性统一维护在 `design/tokens.json` 中，通过 `python3 scripts/generate-design-tokens.py` 自动分发为三端目标代码：
 
 - `apps/admin/src/styles/tokens.css`（管理员控制台 CSS 变量）
-- `services/tiku/internal/platform/panel/assets/tokens.css`（独立题库面板 CSS 变量）
+- `server/internal/tiku/panel/assets/tokens.css`（内嵌题库维护面板 CSS 变量）
 - `apps/client_flutter/lib/design/palette_data.dart`（Flutter `AppMetrics`、`AppTypography` 与六套 `AppPalette` 常量）
 
 执行 `python3 scripts/generate-design-tokens.py --check` 可只读校验三端生成产物是否与源定义一致；运行全栈开发脚本 `node scripts/dev.mjs` 时，`DesignTokensWatcher` 会监听 `design/tokens.json` 保存并自动重生成。严禁在业务组件内手工硬编码独立十六进制色值覆盖共享令牌。

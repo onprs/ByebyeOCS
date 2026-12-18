@@ -27,14 +27,14 @@
 
 ## 4. 系统架构（`docs/architecture/`）
 
-- [系统架构总览](architecture/overview.md)：Go 模块化单体 + 独立题库服务拓扑、模块职责矩阵与核心数据流。
-- [Go 后端服务架构](architecture/backend.md)：`server/` 与 `services/tiku/` 包结构、双监听隔离、配置校验、运行期热调参数（`runtimeconfig`）与优雅停机。
-- [前端与客户端架构](architecture/frontend.md)：Flutter 单工程三端适配、Riverpod 状态管理、SSE 实时合并刷新与轮询降级、React 管理端与嵌入题库面板。
+- [系统架构总览](architecture/overview.md)：Go 单进程模块化服务（内嵌 `ByebyeOCS-Chaoxing` 与 `ByebyeOCS-Tiku` 核心库）拓扑、模块职责矩阵与核心数据流。
+- [Go 后端服务架构](architecture/backend.md)：`server/` 包结构、内嵌题库与 `/panel/` 面板分层、双监听隔离、配置校验、运行期热调参数（`runtimeconfig`）与优雅停机。
+- [前端与客户端架构](architecture/frontend.md)：Flutter 单工程三端适配、Riverpod 状态管理、SSE 实时合并刷新与轮询降级、React 管理端与内嵌题库面板。
 - [身份认证、会话与密钥](architecture/authentication.md)：学习通 JSON/Profile 双探针、Web 双端 Cookie/CSRF、原生旋转刷新令牌、管理员 Argon2id + TOTP + RBAC、双密钥分离与轮换。
-- [数据库与迁移架构](architecture/database.md)：主库 34 个连续迁移与题库库 8 个连续迁移的领域表结构、锁顺序、事务隔离与 schema 完整性校验。
-- [REST 与 SSE 接口设计](architecture/api.md)：[OpenAPI 契约](../api/openapi.yaml)、四类接口面（用户/管理/题库内部/题库面板）、幂等键、游标分页与事务 Outbox 有序投递流。
+- [数据库与迁移架构](architecture/database.md)：PostgreSQL 单主库 36 个连续迁移（含 `tiku` schema）的领域表结构、锁顺序、事务隔离与 schema 完整性校验。
+- [REST 与 SSE 接口设计](architecture/api.md)：[OpenAPI 契约](../api/openapi.yaml)、三类 HTTP 接口面（用户/管理/内嵌题库面板）、幂等键、游标分页与事务 Outbox 有序投递流。
 - [任务调度与执行状态机](architecture/scheduler.md)：单任务稳定键独占、全局/账号并发配额、租约续期与 fencing、执行前新鲜核验、冷却恢复及停止握手。
-- [学习通与题库集成适配](architecture/integrations.md)：原生 HTTP 适配器、单次操作 Cookie 作用域、音视频/文档/测验协议、独立题库 v2 契约与视觉转述链路。
+- [学习通与题库集成适配](architecture/integrations.md)：`ByebyeOCS-Chaoxing` 原生 HTTP 适配器与 `ByebyeOCS-Tiku` 内嵌题库核心库集成、精确缓存与多模态转述/转写链路。
 - [课程同步与共享目录缓存](architecture/course-resource-cache.md)：两阶段快照提交、自适应请求提速、结构指纹减半冷请求与 24 小时跨用户页码目录缓存。
 - [课程封面代理与共享缓存](architecture/course-covers.md)：归属鉴权、无会话安全回源、静态 JPEG 归一化压缩与双层缓存淘汰策略。
 - [题库超时、预算与幂等恢复](architecture/question-timeouts.md)：双服务超时包络、模型输出 token 预算冻结、前置失败白名单重驱动与 `request_unknown` 保护。
@@ -63,12 +63,12 @@
 
 - [本地全栈热重载开发指南](development/local-dev.md)：Windows / Ubuntu 一键脚本 `scripts/dev.mjs`、隔离数据库模式、热重载机制与调试快捷键。
 - [跨模块工程实现契约](development/implementation-contract.md)：全栈在时间、金额、版本锁、鉴权、脱敏与真实性上的硬性编码准则。
-- [后端 CLI 与测试基础手册](development/backend-foundation.md)：`byebyeocs` 与 `ocs-tiku-fork` 命令行参数、环境变量优先级及隔离 PostgreSQL 集成测试规范。
+- [后端 CLI 与测试基础手册](development/backend-foundation.md)：`byebyeocs` 命令行参数（含 `panel-password`）、环境变量优先级及隔离 PostgreSQL 集成测试规范。
 - [功能实现全景与验证矩阵](development/local-implementation.md)：各子系统已落地能力清单、自动化验证命令矩阵及待现场验收边界。
 - [任务覆盖范围与完成判定规范](development/task-coverage.md)：视频、音频、文档、五类测验题型的执行与核验规则，以及关课/关章/关卷三级可用性模型。
 - [课程目录树解析与读取一致性](development/course-reading-audit.md)：`chaoxing-read-v2` 多级章节建模、稳定小节 UUID、同媒体多任务点拆分与只读快照事务。
 - [测验题面字形几何还原与索引维护](development/secretfont-index.md)：动态字体混淆解析、Source Han Sans 1.000 几何轮廓匹配、Unicode 17.0 部首归并与参考包构建。
-- [独立题库适配与跨服务联调](development/tiku-adaptation-audit.md)：题库 v2 协议、公开条目唯一绑定、选项全文保留与端到端浏览器回归验证。
+- [内嵌题库适配与集成联调](development/tiku-adaptation-audit.md)：`ByebyeOCS-Tiku` 适配、公开条目唯一绑定、选项全文保留与内嵌集成回归验证。
 - [题库面板治理与价格参考缓存](development/tiku-performance-panel-audit.md)：提供商在线探测、配置原子回写热加载、参考价/汇率本地缓存及统计查询优化。
 - [性能治理与并发优化](development/performance-audit.md)：课程同步自适应提速、结构指纹缓存、关键索引与前端高频事件合并刷新。
 - [异常恢复与运行期边界防护](development/runtime-gaps.md)：租约崩溃接管、最终提交防重放、题库前置失败恢复、单次操作 Cookie 隔离与备份/磁盘熔断。

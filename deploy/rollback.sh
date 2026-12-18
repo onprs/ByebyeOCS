@@ -10,10 +10,7 @@ source "$SCRIPT_DIR/common.sh"
 PREFIX=$DEFAULT_PREFIX
 CONFIG_DIR=$DEFAULT_CONFIG_DIR
 DATA_DIR=$DEFAULT_DATA_DIR
-TIKU_CONFIG_DIR=$DEFAULT_TIKU_CONFIG_DIR
 SERVICE_USER=$DEFAULT_SERVICE_USER
-TIKU_USER=$DEFAULT_TIKU_USER
-SKIP_TIKU=0
 TARGET_VERSION=""
 NO_SYSTEMD=0
 NO_RESTART=0
@@ -55,7 +52,6 @@ for cmd in install cp mv ln readlink realpath sha256sum find sed mktemp chmod ch
 load_install_state "$PREFIX"
 require_install_state "$PREFIX"
 validate_user_name "$SERVICE_USER"
-validate_user_name "$TIKU_USER"
 current_version=$(basename "$(current_release_dir "$PREFIX")")
 target="$PREFIX/releases/$TARGET_VERSION"
 

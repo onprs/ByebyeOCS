@@ -10,7 +10,6 @@ source "$SCRIPT_DIR/common.sh"
 PREFIX=$DEFAULT_PREFIX
 CONFIG_DIR=$DEFAULT_CONFIG_DIR
 DATA_DIR=$DEFAULT_DATA_DIR
-TIKU_CONFIG_DIR=$DEFAULT_TIKU_CONFIG_DIR
 NO_SYSTEMD=0
 PURGE=0
 CONFIRM=0
@@ -22,9 +21,8 @@ usage() {
 默认只移除程序版本、current 和 systemd 单元，保留全部配置、密钥、数据目录和数据库。
 选项：
   --prefix DIR         程序版本目录
-  --config-dir DIR     主服务配置目录
-  --data-dir DIR       主服务数据目录
-  --tiku-config-dir DIR 题库配置目录
+  --config-dir DIR     服务配置目录
+  --data-dir DIR       服务数据目录
   --purge              同时删除配置/密钥/数据目录（仍不会删除数据库）
   --yes                与 --purge 一起使用以确认删除
   --no-systemd         不操作 systemd（隔离测试）
@@ -37,7 +35,6 @@ while [[ $# -gt 0 ]]; do
     --prefix) PREFIX=$(normalize_path "$2"); shift 2 ;;
     --config-dir) CONFIG_DIR=$(normalize_path "$2"); shift 2 ;;
     --data-dir) DATA_DIR=$(normalize_path "$2"); shift 2 ;;
-    --tiku-config-dir) TIKU_CONFIG_DIR=$(normalize_path "$2"); shift 2 ;;
     --purge) PURGE=1; shift ;;
     --yes) CONFIRM=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
@@ -51,8 +48,7 @@ reject_wide_path "程序路径" "$PREFIX"
 if [[ "$PURGE" == 1 ]]; then
   reject_purge_path "配置路径" "$CONFIG_DIR"
   reject_purge_path "数据路径" "$DATA_DIR"
-  reject_purge_path "题库配置路径" "$TIKU_CONFIG_DIR"
-  for path in "$CONFIG_DIR" "$DATA_DIR" "$TIKU_CONFIG_DIR"; do
+  for path in "$CONFIG_DIR" "$DATA_DIR"; do
     [[ "$PREFIX" != "$path" ]] || die "程序路径不能与待删除目录相同：$path"
     [[ "$PREFIX" != "$path/"* ]] || die "程序路径位于待删除目录内，拒绝卸载：$path"
   done
@@ -60,7 +56,6 @@ if [[ "$PURGE" == 1 ]]; then
   if [[ "${INSTALL_STATE_LOADED:-0}" != 1 ]]; then
     [[ "$CONFIG_DIR" == "$DEFAULT_CONFIG_DIR" ]] || die "--purge 自定义配置路径需要可读取的 install.env：$CONFIG_DIR"
     [[ "$DATA_DIR" == "$DEFAULT_DATA_DIR" ]] || die "--purge 自定义数据路径需要可读取的 install.env：$DATA_DIR"
-    [[ "$TIKU_CONFIG_DIR" == "$DEFAULT_TIKU_CONFIG_DIR" ]] || die "--purge 自定义题库配置路径需要可读取的 install.env：$TIKU_CONFIG_DIR"
   fi
 fi
 if [[ "$NO_SYSTEMD" != 1 && $EUID -ne 0 ]]; then
@@ -105,11 +100,10 @@ rm -f -- "$PREFIX/install.env"
 
 if [[ "$PURGE" == 1 ]]; then
   rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
-  [[ "$TIKU_CONFIG_DIR" == "$CONFIG_DIR" ]] || rm -rf -- "$TIKU_CONFIG_DIR"
   log "已删除配置、密钥和数据目录；PostgreSQL 数据库未删除。"
 else
   log "已移除程序和单元；配置、密钥、数据目录及数据库已保留。"
-  log "保留：$CONFIG_DIR $DATA_DIR $TIKU_CONFIG_DIR"
+  log "保留：$CONFIG_DIR $DATA_DIR"
 fi
 # 删除操作完成后再释放锁文件，缩小与并发安装交错的范围。
 rm -f -- "$PREFIX/.deploy.lock"

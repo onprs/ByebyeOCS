@@ -1,6 +1,6 @@
 # 决策 0006：维护独立题库 Fork 实现精确缓存与服务端 Token 计费
 
-- **状态**：已采纳并落地（目录与面板所有权由 [决策 0011](0011-tiku-panel-catalogue.md) 进一步收敛）
+- **状态**：已采纳并演进（目录与面板所有权由 [决策 0011](0011-tiku-panel-catalogue.md) 收敛；后续已将题库答题核心拆分为独立纯 Go 核心库 `github.com/onprs/ByebyeOCS-Tiku`，由主服务直接导入并在单进程单库 `tiku` schema 下内嵌运行）
 
 ## 背景
 
@@ -19,4 +19,5 @@
 
 ## 当前落点与影响
 
-- 主服务通过 Bearer 服务令牌调用题库 `/internal/v1/offerings` 与 `/api/v2/answers`，在主库冻结查询价格与预算快照并独立执行钱包预占与结算，详见 [外部集成架构](../architecture/integrations.md) 与 [题库超时与恢复](../architecture/question-timeouts.md)。
+- 答题引擎、多协议模型客户端、题目规范化与精确缓存核心已独立为纯 Go 模块 `github.com/onprs/ByebyeOCS-Tiku`（零数据库、零 HTTP 服务依赖，剥离旧版上游 SQLite 与 v1 前端）；
+- 主服务通过 `server/internal/tiku`（PostgreSQL `tiku` schema 存储、配置热加载与 `/panel/` 面板）与进程内适配器 `server/internal/adapters/tiku` 直接嵌入运行，不再维护 `services/tiku` 子模块或独立进程，查询价格/预算快照冻结与钱包预占结算边界保持不变，详见 [外部集成架构](../architecture/integrations.md) 与 [题库超时与恢复](../architecture/question-timeouts.md)。

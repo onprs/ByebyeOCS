@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	tikuadapter "github.com/onprs/ByebyeOCS/server/internal/adapters/tiku"
 	"github.com/onprs/ByebyeOCS/server/internal/auth"
 	"github.com/onprs/ByebyeOCS/server/internal/events"
 	"github.com/onprs/ByebyeOCS/server/internal/learning"
@@ -34,6 +37,7 @@ type Dependencies struct {
 	Platform        learning.Platform
 	Executor        learning.Executor
 	Fork            questions.ForkClient
+	EmbeddedTiku    *tikuadapter.Embedded
 	PaymentProvider payments.Provider
 }
 type Runtime struct {
@@ -45,6 +49,7 @@ type Runtime struct {
 	Learning           *learning.Service
 	Ledger             *ledger.Service
 	Questions          *questions.Service
+	EmbeddedTiku       *tikuadapter.Embedded
 	Operations         *operations.Service
 	Events             *events.Service
 	HTTP               HTTPOptions
@@ -83,11 +88,18 @@ func Assemble(cfg config.Config, db *postgres.Database, logger *slog.Logger, dep
 		}
 	}
 	ops, err := operations.New(db.Pool(), operations.Options{Logger: logger, RequestTimeout: cfg.Database.QueryTimeout, QuestionCleanup: func(ctx context.Context) error {
-		if runtime.Questions == nil {
-			return nil
+		var firstErr error
+		if runtime.Questions != nil {
+			if _, err := runtime.Questions.RunCleanup(ctx); err != nil {
+				firstErr = err
+			}
 		}
-		_, err := runtime.Questions.RunCleanup(ctx)
-		return err
+		if runtime.EmbeddedTiku != nil {
+			if _, err := runtime.EmbeddedTiku.Cleanup(ctx); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		return firstErr
 	}, DataDir: cfg.Storage.DataDir, Key: deriveKey(cfg.Auth.EncryptionKey, "privacy-export"), DecryptionKeys: exportKeys, ExportMaxBytes: cfg.Operations.ExportMaxBytes, RetentionInterval: cfg.Operations.RetentionInterval, DiskProtection: cfg.Operations.DiskProtection, RequireFreshBackup: cfg.Operations.RequireFreshBackup, BackupStatusFile: cfg.Operations.BackupStatusFile, BackupMaxAge: cfg.Operations.BackupMaxAge, QuestionConcurrency: cfg.Questions.Concurrency, ConfigPath: cfg.SourcePath, LearningRuntime: settings, Runtime: map[string]any{"mode": cfg.Mode, "global_concurrency": cfg.Learning.GlobalConcurrency, "account_concurrency": cfg.Learning.AccountConcurrency, "chapter_concurrency": cfg.Learning.ChapterConcurrency, "request_interval_ms": cfg.Learning.RequestInterval.Milliseconds(), "source_configured": deps.Platform != nil, "executor_configured": deps.Executor != nil, "payments_configured": cfg.Payments.Enabled, "question_service_configured": cfg.Questions.Enabled}})
 	if err != nil {
 		return nil, err
@@ -154,7 +166,27 @@ func Assemble(cfg config.Config, db *postgres.Database, logger *slog.Logger, dep
 		return nil, err
 	}
 	runtime.Learning = learn
-	answers, err := questions.New(db.Pool(), questions.Options{Fork: deps.Fork, Billing: &questionBilling{book: book}, AllowSharedCache: cfg.Questions.AllowSharedCache, AutomaticCharging: cfg.Payments.ChargingEnabled, AutomaticChargingAllowed: func(ctx context.Context) (bool, error) {
+	forkClient := deps.Fork
+	embeddedTiku := deps.EmbeddedTiku
+	if embeddedTiku == nil && forkClient == nil && cfg.Questions.Enabled {
+		allowFakeIP := cfg.Mode == "development" && (cfg.Learning.AllowFakeIP || os.Getenv("OCS_TIKU_ALLOW_FAKE_IP") == "1" || strings.EqualFold(os.Getenv("OCS_TIKU_ALLOW_FAKE_IP"), "true"))
+		embeddedTiku, err = tikuadapter.NewEmbedded(db.Pool(), tikuadapter.Options{
+			ConfigFile:  cfg.Questions.ConfigFile,
+			Development: cfg.Mode == "development",
+			AllowFakeIP: allowFakeIP,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if embeddedTiku != nil {
+		runtime.EmbeddedTiku = embeddedTiku
+		if forkClient == nil {
+			forkClient = embeddedTiku
+		}
+		runtime.HTTP.Admin.Panel = embeddedTiku.PanelHandler()
+	}
+	answers, err := questions.New(db.Pool(), questions.Options{Fork: forkClient, Billing: &questionBilling{book: book}, AllowSharedCache: cfg.Questions.AllowSharedCache, AutomaticCharging: cfg.Payments.ChargingEnabled, AutomaticChargingAllowed: func(ctx context.Context) (bool, error) {
 		if !cfg.Payments.ChargingEnabled || !cfg.Questions.Enabled {
 			return false, nil
 		}
@@ -294,6 +326,13 @@ func (r *Runtime) Run(ctx context.Context) error {
 				errors <- err
 				cancel()
 			}
+		}()
+	}
+	if r.EmbeddedTiku != nil {
+		go func() {
+			warmCtx, warmCancel := context.WithTimeout(runCtx, 2*time.Minute)
+			defer warmCancel()
+			r.EmbeddedTiku.WarmPricingReference(warmCtx)
 		}()
 	}
 	err := ServeWithOptions(runCtx, r.cfg.Server, r.db, r.logger, r.HTTP)

@@ -6,11 +6,8 @@ umask 077
 DEFAULT_PREFIX=/opt/byebyeocs
 DEFAULT_CONFIG_DIR=/etc/byebyeocs
 DEFAULT_DATA_DIR=/var/lib/byebyeocs
-DEFAULT_TIKU_CONFIG_DIR=/etc/ocs-tiku
 DEFAULT_SERVICE_USER=byebyeocs
-DEFAULT_TIKU_USER=ocs-tiku
 SERVICE_NAME=byebyeocs.service
-TIKU_SERVICE_NAME=ocs-tiku.service
 
 die() { printf '错误：%s\n' "$*" >&2; exit 1; }
 log() { printf '%s\n' "$*"; }
@@ -64,7 +61,6 @@ verify_release_root() {
   [[ -f "$root/release.json" ]] || die "发布目录缺少 release.json"
   [[ -f "$root/checksums.txt" ]] || die "发布目录缺少 checksums.txt"
   [[ -x "$root/bin/byebyeocs" ]] || die "发布目录缺少可执行 bin/byebyeocs"
-  [[ -x "$root/bin/ocs-tiku-fork" ]] || die "发布目录缺少可执行 bin/ocs-tiku-fork"
   [[ -f "$root/apps/admin/index.html" ]] || die "发布目录缺少管理员静态应用"
   [[ -f "$root/apps/client-web/index.html" ]] || die "发布目录缺少 Flutter Web 静态应用"
   local version goos goarch
@@ -322,8 +318,6 @@ install_unit_file() {
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
     -e "s|@DATA_DIR@|$DATA_DIR|g" \
     -e "s|@SERVICE_USER@|$SERVICE_USER|g" \
-    -e "s|@TIKU_CONFIG_DIR@|$TIKU_CONFIG_DIR|g" \
-    -e "s|@TIKU_USER@|$TIKU_USER|g" \
     "$template" >"$rendered"
   install -m 0644 "$rendered" "$destination"
   rm -f -- "$rendered"
@@ -335,9 +329,6 @@ install_units() {
   require_cmd systemctl
   install -d -m 0755 /etc/systemd/system
   install_unit_file "$SCRIPT_DIR/systemd/byebyeocs.service.in" "/etc/systemd/system/$SERVICE_NAME"
-  if [[ "${SKIP_TIKU:-0}" != 1 ]]; then
-    install_unit_file "$SCRIPT_DIR/systemd/ocs-tiku.service.in" "/etc/systemd/system/$TIKU_SERVICE_NAME"
-  fi
   install_unit_file "$SCRIPT_DIR/systemd/byebyeocs-backup.service.in" "/etc/systemd/system/byebyeocs-backup.service"
   install_unit_file "$SCRIPT_DIR/systemd/byebyeocs-backup.timer.in" "/etc/systemd/system/byebyeocs-backup.timer"
   systemctl daemon-reload
@@ -352,12 +343,11 @@ restart_active_services() {
   [[ "${NO_RESTART:-0}" == 1 ]] && return 0
   [[ "${NO_SYSTEMD:-0}" == 1 ]] && return 0
   if unit_is_active "$SERVICE_NAME"; then systemctl restart "$SERVICE_NAME"; fi
-  if [[ "${SKIP_TIKU:-0}" != 1 ]] && unit_is_active "$TIKU_SERVICE_NAME"; then systemctl restart "$TIKU_SERVICE_NAME"; fi
 }
 
 remove_units() {
   [[ "${NO_SYSTEMD:-0}" == 1 ]] && return 0
-  for unit in "$SERVICE_NAME" "$TIKU_SERVICE_NAME" "byebyeocs-backup.timer" "byebyeocs-backup.service"; do
+  for unit in "$SERVICE_NAME" "byebyeocs-backup.timer" "byebyeocs-backup.service"; do
     [[ -f "/etc/systemd/system/$unit" ]] || continue
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
     rm -f -- "/etc/systemd/system/$unit"

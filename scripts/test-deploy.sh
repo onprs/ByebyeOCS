@@ -44,11 +44,10 @@ make_release() {
   cp -a "$ROOT/deploy/." "$dir/deploy/"
   cp -a "$ROOT/configs/." "$dir/configs/"
   printf '#!/usr/bin/env bash\nprintf "fake-server-called\\n" >>"${FAKE_CALL_LOG:-/dev/null}"\n' >"$dir/bin/byebyeocs"
-  printf '#!/usr/bin/env bash\nprintf "fake-tiku-called\\n" >>"${FAKE_CALL_LOG:-/dev/null}"\n' >"$dir/bin/ocs-tiku-fork"
-  chmod 0755 "$dir/bin/byebyeocs" "$dir/bin/ocs-tiku-fork"
+  chmod 0755 "$dir/bin/byebyeocs"
   printf '<html>admin</html>\n' >"$dir/apps/admin/index.html"
   printf '<html>client</html>\n' >"$dir/apps/client-web/index.html"
-  printf '{"format":1,"version":"%s","goos":"linux","goarch":"amd64","commit":"test","build_time":"2026-01-01T00:00:00Z","main_schema":7,"tiku_schema":1,"project_license":"not_declared"}\n' "$version" >"$dir/release.json"
+  printf '{"format":1,"version":"%s","goos":"linux","goarch":"amd64","commit":"test","build_time":"2026-01-01T00:00:00Z","main_schema":36,"project_license":"not_declared"}\n' "$version" >"$dir/release.json"
   (cd "$dir" && find . -type f ! -name checksums.txt -print0 | sort -z | xargs -0 sha256sum >checksums.txt)
 }
 
@@ -61,7 +60,6 @@ make_release 1.1.0 "$V2"
 PREFIX="$TMP/opt/byebyeocs"
 CONFIG="$TMP/etc/byebyeocs"
 DATA="$TMP/var/lib/byebyeocs"
-TIKU_CONFIG="$TMP/etc/ocs-tiku"
 mkdir -p "$CONFIG/secrets" "$DATA"
 printf 'KEEP-CONFIG\n' >"$CONFIG/config.yaml"
 printf 'KEEP-KEY\n' >"$CONFIG/secrets/application.key"
@@ -69,18 +67,18 @@ printf 'KEEP-INDEX\n' >"$CONFIG/secrets/index.key"
 printf 'KEEP-DATA\n' >"$DATA/sentinel"
 
 "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user >"$TMP/install.log"
+  --no-systemd --no-service-user >"$TMP/install.log"
 [[ -L "$PREFIX/current" && "$(readlink -f "$PREFIX/current")" == "$PREFIX/releases/1.0.0" ]] || fail "install current"
 [[ "$(cat "$CONFIG/config.yaml")" == "KEEP-CONFIG" ]] || fail "install 不得覆盖现有 config"
 [[ "$(cat "$CONFIG/secrets/application.key")" == "KEEP-KEY" ]] || fail "install 不得覆盖现有 key"
 [[ "$(cat "$DATA/sentinel")" == "KEEP-DATA" ]] || fail "install 不得改写数据"
-[[ -f "$CONFIG/config.yaml.example" && -f "$TIKU_CONFIG/ocs-tiku-fork.json.example" ]] || fail "install 示例配置"
+[[ -f "$CONFIG/config.yaml.example" && -f "$CONFIG/tiku.json.example" ]] || fail "install 示例配置"
 ok "安装保留现有配置/密钥/数据并生成示例"
 
 # 自定义布局的上级目录必须可遍历；否则 0700 的配置/数据目录对服务用户不可达。
 DEEP="$TMP/deep/layout"
 "$V1/deploy/install.sh" --prefix "$DEEP/opt" --config-dir "$DEEP/etc/byebyeocs" \
-  --data-dir "$DEEP/var/lib/byebyeocs" --tiku-config-dir "$DEEP/etc/tiku" \
+  --data-dir "$DEEP/var/lib/byebyeocs" \
   --no-systemd --no-service-user >/dev/null
 for dir in "$DEEP" "$DEEP/etc" "$DEEP/var" "$DEEP/var/lib"; do
   mode=$(stat -c %a "$dir")
@@ -96,7 +94,7 @@ ok "自定义布局创建可遍历上级目录并收紧配置/数据目录"
 ok "公开程序可被服务用户读取且配置/密钥/数据保持私有"
 
 "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user >/dev/null
+  --no-systemd --no-service-user >/dev/null
 [[ "$(cat "$CONFIG/config.yaml")" == "KEEP-CONFIG" && -L "$PREFIX/current" ]] || fail "重复安装幂等"
 ok "重复安装幂等"
 
@@ -119,7 +117,7 @@ mv "$TMP/install.env.keep" "$PREFIX/install.env"
 ok "缺少安装状态时升级不切换版本"
 
 "$V1/deploy/uninstall.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd >"$TMP/uninstall.log"
+  --no-systemd >"$TMP/uninstall.log"
 [[ ! -e "$PREFIX/releases" && ! -e "$PREFIX/current" ]] || fail "uninstall 移除程序"
 [[ "$(cat "$CONFIG/config.yaml")" == "KEEP-CONFIG" && "$(cat "$DATA/sentinel")" == "KEEP-DATA" ]] || fail "uninstall 保留数据"
 ok "卸载保留配置/密钥/数据"
@@ -146,7 +144,7 @@ FAKE_RM_LOG="$TMP/protect-rm.log"
 : >"$FAKE_RM_LOG"
 expect_fail "拒绝 --purge 系统配置目录" env PATH="$PROTECTBIN:$PATH" FAKE_RM_LOG="$FAKE_RM_LOG" \
   "$V1/deploy/uninstall.sh" --prefix "$PREFIX" --config-dir /etc --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --purge --yes --no-systemd
+  --purge --yes --no-systemd
 [[ ! -s "$FAKE_RM_LOG" ]] || fail "--purge 在路径校验前执行了 rm"
 ok "--purge 拒绝系统目录且不执行删除"
 
@@ -161,7 +159,7 @@ ok "无安装记录的非 purge 卸载安全无操作"
 : >"$FAKE_RM_LOG"
 expect_fail "无安装记录时拒绝自定义 purge 路径" env PATH="$PROTECTBIN:$PATH" FAKE_RM_LOG="$FAKE_RM_LOG" \
   "$V1/deploy/uninstall.sh" --prefix "$EMPTY_PREFIX" --config-dir "$TMP/custom-etc" \
-  --data-dir "$TMP/custom-data" --tiku-config-dir "$TMP/custom-tiku" --purge --yes --no-systemd
+  --data-dir "$TMP/custom-data" --purge --yes --no-systemd
 [[ ! -s "$FAKE_RM_LOG" ]] || fail "无安装记录的自定义 purge 执行了 rm"
 ok "无安装记录时自定义 purge 不执行删除"
 
@@ -175,10 +173,10 @@ ok "无安装记录的 --purge 只清理默认路径"
 # 有安装记录时，--purge 按记录的路径删除；不靠命令行猜测自定义目录。
 PURGE_ROOT="$TMP/purge"
 "$V1/deploy/install.sh" --prefix "$PURGE_ROOT/opt" --config-dir "$PURGE_ROOT/etc" \
-  --data-dir "$PURGE_ROOT/data" --tiku-config-dir "$PURGE_ROOT/tiku" \
+  --data-dir "$PURGE_ROOT/data" \
   --no-systemd --no-service-user >/dev/null
 "$V1/deploy/uninstall.sh" --prefix "$PURGE_ROOT/opt" --purge --yes --no-systemd >/dev/null
-[[ ! -e "$PURGE_ROOT/etc" && ! -e "$PURGE_ROOT/data" && ! -e "$PURGE_ROOT/tiku" && ! -e "$PURGE_ROOT/opt" ]] || fail "--purge 未按安装记录删除目录"
+[[ ! -e "$PURGE_ROOT/etc" && ! -e "$PURGE_ROOT/data" && ! -e "$PURGE_ROOT/opt" ]] || fail "--purge 未按安装记录删除目录"
 ok "显式 --purge 按安装记录删除配置/数据目录"
 
 # ---------- 并发安装锁 ----------
@@ -193,13 +191,13 @@ mkfifo "$TMP/install-lock.pipe"
 LOCK_HOLDER=$!
 wait_for_file "$TMP/install-lock-ready" || fail "未能获取安装锁测试句柄"
 expect_fail "并发安装被锁拒绝" "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" \
-  --data-dir "$DATA" --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user
+  --data-dir "$DATA" --no-systemd --no-service-user
 printf '\n' >"$TMP/install-lock.pipe"
 wait "$LOCK_HOLDER" 2>/dev/null || true
 rm -f "$TMP/install-lock.pipe"
 
 "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user >/dev/null
+  --no-systemd --no-service-user >/dev/null
 
 # ---------- 强制失败/中断后的原子性与清理 ----------
 FAILBIN="$TMP/failbin"
@@ -210,7 +208,7 @@ exit 1
 EOF
 chmod 0755 "$FAILBIN/cp"
 expect_fail "强制重装失败保留旧版本" env PATH="$FAILBIN:$PATH" "$V1/deploy/install.sh" \
-  --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" --tiku-config-dir "$TIKU_CONFIG" \
+  --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
   --no-systemd --no-service-user --force
 [[ "$(readlink -f "$PREFIX/current")" == "$PREFIX/releases/1.0.0" ]] || fail "强制重装失败后 current 悬空"
 (cd "$PREFIX/current" && sha256sum -c --quiet checksums.txt) || fail "强制重装失败损坏当前版本"
@@ -219,7 +217,7 @@ ok "强制重装失败保留当前版本并清理临时目录"
 
 mv "$PREFIX/releases/1.0.0" "$PREFIX/.replaced.1.0.0"
 "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user >/dev/null
+  --no-systemd --no-service-user >/dev/null
 [[ "$(readlink -f "$PREFIX/current")" == "$PREFIX/releases/1.0.0" ]] || fail "中断替换未恢复版本目录"
 [[ ! -e "$PREFIX/.replaced.1.0.0" ]] || fail "恢复后残留 .replaced"
 ok "自动恢复中断的强制替换"
@@ -228,7 +226,7 @@ mkdir -p "$PREFIX/.release.stale"
 printf 'stale\n' >"$PREFIX/.install.env.stale"
 ln -s /nonexistent "$PREFIX/.current.stale"
 "$V1/deploy/install.sh" --prefix "$PREFIX" --config-dir "$CONFIG" --data-dir "$DATA" \
-  --tiku-config-dir "$TIKU_CONFIG" --no-systemd --no-service-user >/dev/null
+  --no-systemd --no-service-user >/dev/null
 [[ ! -e "$PREFIX/.release.stale" && ! -e "$PREFIX/.install.env.stale" && ! -L "$PREFIX/.current.stale" ]] || fail "安装未清理中断残留"
 ok "安装启动清理被中断的临时项"
 
@@ -638,7 +636,6 @@ FAKE_PROJECT="$BUNDLE_TMP/project"
 BUNDLE_BIN="$BUNDLE_TMP/bin"
 mkdir -p "$FAKE_PROJECT/scripts" \
   "$FAKE_PROJECT/server/internal/platform/postgres/migrations" \
-  "$FAKE_PROJECT/services/tiku/internal/platform/store/migrations" \
   "$FAKE_PROJECT/apps/admin/dist" "$FAKE_PROJECT/apps/client_flutter/build/web" \
   "$FAKE_PROJECT/build/bin" "$FAKE_PROJECT/docs" "$FAKE_PROJECT/api" \
   "$BUNDLE_BIN" "$BUNDLE_TMP/goroot"
@@ -652,14 +649,9 @@ printf '{"packages":{}}\n' >"$FAKE_PROJECT/apps/admin/package-lock.json"
 printf '<html>admin</html>\n' >"$FAKE_PROJECT/apps/admin/dist/index.html"
 printf '<html>client</html>\n' >"$FAKE_PROJECT/apps/client_flutter/build/web/index.html"
 printf '#!/bin/sh\nexit 0\n' >"$FAKE_PROJECT/build/bin/byebyeocs"
-printf '#!/bin/sh\nexit 0\n' >"$FAKE_PROJECT/build/bin/ocs-tiku-fork"
-chmod 0755 "$FAKE_PROJECT/build/bin/byebyeocs" "$FAKE_PROJECT/build/bin/ocs-tiku-fork"
+chmod 0755 "$FAKE_PROJECT/build/bin/byebyeocs"
 printf -- '-- 0001\n' >"$FAKE_PROJECT/server/internal/platform/postgres/migrations/0001_a.sql"
 printf -- '-- 0007\n' >"$FAKE_PROJECT/server/internal/platform/postgres/migrations/0007_b.sql"
-printf -- '-- 0002\n' >"$FAKE_PROJECT/services/tiku/internal/platform/store/migrations/0002_b.sql"
-printf 'license\n' >"$FAKE_PROJECT/services/tiku/LICENSE"
-printf 'readme\n' >"$FAKE_PROJECT/services/tiku/README.md"
-printf 'upstream\n' >"$FAKE_PROJECT/services/tiku/UPSTREAM.md"
 cat >"$BUNDLE_BIN/go" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == env ]]; then

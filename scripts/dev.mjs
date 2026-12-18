@@ -34,7 +34,6 @@ import {
 import { watchTree } from './dev/watcher.mjs'
 import {
   buildServerRuntimeEnv,
-  buildTikuRuntimeEnv,
   ensureDevAdminAccount,
   ensureTikuPanelHash,
   hasTunFakeIPInterface,
@@ -71,7 +70,7 @@ async function runDoctor(options, logger) {
     const ver = await runCommand(goBin, ['version'], { timeoutMs: 5000 }).catch(() => ({ stdout: '' }))
     report(true, 'Go 工具链', `${(ver.stdout || '').trim() || goBin}`)
   } else {
-    report(false, 'Go 工具链', '未安装，无法启动主服务与题库服务')
+    report(false, 'Go 工具链', '未安装，无法启动主服务')
   }
 
   const npm = resolveNpmCommand()
@@ -90,13 +89,6 @@ async function runDoctor(options, logger) {
     report(false, 'Flutter SDK', '未检测到，且无静态构建产物（不影响后端与管理端调试）')
   }
 
-  const tikuMain = path.join(REPO_ROOT, 'services', 'tiku', 'cmd', 'ocs-tiku-fork', 'main.go')
-  report(
-    fs.existsSync(tikuMain),
-    '题库子模块',
-    fs.existsSync(tikuMain) ? 'services/tiku 已就绪' : '未初始化，请执行 git submodule update --init --recursive'
-  )
-
   const docker = await detectDockerDaemon()
   report(docker.available, 'Docker', docker.available ? `守护进程可用（${docker.version}）` : docker.reason)
 
@@ -106,8 +98,7 @@ async function runDoctor(options, logger) {
   // 端口预检
   const checks = [
     ['主服务 User API', options.ports.serverUser],
-    ['主服务 Admin API', options.ports.serverAdmin],
-    ['题库服务 API', options.ports.tiku],
+    ['主服务 Admin API（含内嵌题库 /panel/）', options.ports.serverAdmin],
     ['题库面板热读代理', options.ports.tikuProxy],
     ['管理员控制台 Vite', options.ports.admin],
     ['用户端同源入口', options.ports.user],
@@ -160,11 +151,8 @@ async function preflightPorts(options) {
     toCheck.push(['主服务 User API', options.ports.serverUser])
     toCheck.push(['主服务 Admin API', options.ports.serverAdmin])
   }
-  if (options.modules.tiku) {
-    toCheck.push(['题库服务 API', options.ports.tiku])
-    if (options.watch && options.modules.admin) {
-      toCheck.push(['题库面板热读代理', options.ports.tikuProxy])
-    }
+  if (options.modules.tiku && options.modules.server && options.watch && options.modules.admin) {
+    toCheck.push(['题库面板热读代理', options.ports.tikuProxy])
   }
   if (options.modules.admin) {
     toCheck.push(['管理员控制台', options.ports.admin])
@@ -191,23 +179,18 @@ async function preflightPorts(options) {
 }
 
 async function runUp(options, logger) {
-  const goBin = (options.modules.server || options.modules.tiku) ? findExecutable('go') : null
-  if ((options.modules.server || options.modules.tiku) && !goBin) {
+  const goBin = options.modules.server ? findExecutable('go') : null
+  if (options.modules.server && !goBin) {
     throw new Error('未找到 go 命令，请安装 Go 1.26+ 并加入 PATH')
   }
-
-  if (options.modules.tiku) {
-    const tikuMain = path.join(REPO_ROOT, 'services', 'tiku', 'cmd', 'ocs-tiku-fork', 'main.go')
-    if (!fs.existsSync(tikuMain)) {
-      throw new Error('题库子模块尚未初始化，请先执行：git submodule update --init --recursive（或加 --skip tiku 跳过题库）')
-    }
+  if (options.modules.tiku && !options.modules.server) {
+    logger.warn('dev', '题库已内嵌至主服务，跳过 server 模块时不单独启动题库')
   }
 
   await preflightPorts(options)
 
   // 运行时资源句柄，用于异常回滚和优雅关闭
   let dbState = null
-  let tikuRunner = null
   let tikuPanelGateway = null
   let tikuAssetsWatcher = null
   let serverRunner = null
@@ -247,9 +230,6 @@ async function runUp(options, logger) {
       serverRunner?.stop(),
       tikuPanelGateway?.close(),
     ])
-    await Promise.allSettled([
-      tikuRunner?.stop(),
-    ])
 
     if (dbState?.managed && !options.keepDb) {
       try {
@@ -280,66 +260,12 @@ async function runUp(options, logger) {
       dbState = await ensureDatabase(options, logger)
     }
 
-    // 1. 独立题库服务 + 题库面板 0ms 磁盘热读网关
-    const useLivePanelGateway = Boolean(options.modules.tiku && options.watch && options.modules.admin)
-    if (options.modules.tiku) {
-      const tikuDir = path.join(REPO_ROOT, 'services', 'tiku')
-      const assetsDirResolved = path.resolve(paths.tikuPanelAssetsDir)
-
-      tikuRunner = new GoServiceRunner({
-        name: 'tiku',
-        label: '题库服务',
-        goBin,
-        moduleDir: tikuDir,
-        packagePath: './cmd/ocs-tiku-fork',
-        binDir: paths.binDir,
-        serveArgs: ['serve', '-config', paths.tikuConfig],
-        migrateArgs: ['migrate', '-config', paths.tikuConfig],
-        readyUrl: `http://127.0.0.1:${options.ports.tiku}/readyz`,
-        envProvider: () => buildTikuRuntimeEnv(),
-        watchRoots: [tikuDir],
-        watchMatch: (file) => {
-          const resolved = path.resolve(file)
-          // 开启热读网关时，面板前端资源无需重编 Go；仅后端 Go/SQL/mod 变更触发重启。
-          if (useLivePanelGateway && resolved.startsWith(assetsDirResolved + path.sep)) {
-            return false
-          }
-          if (resolved.includes(`${path.sep}frontend${path.sep}`)) {
-            return false
-          }
-          return /\.(go|sql|mod|sum|html|css|js)$/i.test(resolved)
-        },
-        beforeFirstServe: paths.externalTikuConfig ? null : (binPath) => ensureTikuPanelHash(binPath, paths, logger),
-        logger,
-      })
-
-      await tikuRunner.startInitial({ watch: options.watch })
-
-      if (useLivePanelGateway) {
-        tikuPanelGateway = await startTikuPanelGateway({
-          listenPort: options.ports.tikuProxy,
-          tikuPort: options.ports.tiku,
-          assetsDir: paths.tikuPanelAssetsDir,
-          liveAssets: true,
-          logger,
-        })
-        tikuAssetsWatcher = watchTree({
-          roots: [paths.tikuPanelAssetsDir],
-          matchFile: (file) => /\.(html|css|js|svg|json)$/i.test(file),
-          debounceMs: 180,
-          onChange: (files) => {
-            const names = files.map((f) => path.basename(f)).join(', ')
-            logger.info('tiku', `题库面板资源已更新（${names}），刷新浏览器即刻生效`)
-          },
-          onError: (err) => logger.warn('tiku', err.message),
-        })
-      }
-    }
-
-    // 2. 主服务（含自动迁移、本地开发管理员创建、可选 devfixture 本地合成登录）
+    // 1. 主服务（内嵌题库与 /panel/ 维护面板，含自动迁移、本地维护员/管理员初始化）
+    const useLivePanelGateway = Boolean(options.modules.tiku && options.modules.server && options.watch && options.modules.admin)
     if (options.modules.server) {
       const serverDir = path.join(REPO_ROOT, 'server')
-      const serverEnv = () => buildServerRuntimeEnv(options)
+      const assetsDirResolved = path.resolve(paths.tikuPanelAssetsDir)
+      const serverEnv = () => buildServerRuntimeEnv(options, paths)
       const buildTags = options.devLogin ? ['devfixture'] : []
 
       serverRunner = new GoServiceRunner({
@@ -361,21 +287,51 @@ async function runUp(options, logger) {
           path.join(serverDir, 'go.sum'),
         ],
         watchMatch: (file) => {
-          if (file.endsWith('_test.go')) return false
-          return /\.(go|sql|mod|sum|json|yaml|yml)$/i.test(file)
+          const resolved = path.resolve(file)
+          if (resolved.endsWith('_test.go')) return false
+          // 开启题库面板热读网关时，面板前端资源修改由网关直读磁盘生效，无需重编 Go 主服务。
+          if (useLivePanelGateway && resolved.startsWith(assetsDirResolved + path.sep)) {
+            return false
+          }
+          return /\.(go|sql|mod|sum|json|yaml|yml|html|css|js)$/i.test(resolved)
         },
-        afterFirstMigrate: paths.externalServerConfig ? null : (binPath) => ensureDevAdminAccount(binPath, paths, serverEnv(), logger),
+        beforeFirstServe: (options.modules.tiku && !paths.externalTikuConfig)
+          ? (binPath) => ensureTikuPanelHash(binPath, paths, logger)
+          : null,
+        afterFirstMigrate: paths.externalServerConfig
+          ? null
+          : (binPath) => ensureDevAdminAccount(binPath, paths, serverEnv(), logger),
         logger,
       })
 
       await serverRunner.startInitial({ watch: options.watch })
+
+      if (useLivePanelGateway) {
+        tikuPanelGateway = await startTikuPanelGateway({
+          listenPort: options.ports.tikuProxy,
+          tikuPort: options.ports.serverAdmin,
+          assetsDir: paths.tikuPanelAssetsDir,
+          liveAssets: true,
+          logger,
+        })
+        tikuAssetsWatcher = watchTree({
+          roots: [paths.tikuPanelAssetsDir],
+          matchFile: (file) => /\.(html|css|js|svg|json)$/i.test(file),
+          debounceMs: 180,
+          onChange: (files) => {
+            const names = files.map((f) => path.basename(f)).join(', ')
+            logger.info('tiku', `题库面板资源已更新（${names}），刷新浏览器即刻生效`)
+          },
+          onError: (err) => logger.warn('tiku', err.message),
+        })
+      }
     }
 
-    // 3. 管理员控制台 Vite HMR（同域代理 /admin/api、/health 与 /panel/）
+    // 2. 管理员控制台 Vite HMR（同域代理 /admin/api、/health 与内嵌 /panel/）
     if (options.modules.admin) {
       const tikuProxyTarget = useLivePanelGateway
         ? `http://127.0.0.1:${options.ports.tikuProxy}`
-        : `http://127.0.0.1:${options.ports.tiku}`
+        : `http://127.0.0.1:${options.ports.serverAdmin}`
 
       adminRunner = new ViteRunner({
         name: 'admin',
@@ -457,10 +413,6 @@ async function runUp(options, logger) {
         if (serverRunner) serverRunner.requestRebuild('手动触发', { runMigrate: false })
         else logger.warn('dev', '当前会话未启用主服务')
       },
-      onRestartTiku: () => {
-        if (tikuRunner) tikuRunner.requestRebuild('手动触发', { runMigrate: false })
-        else logger.warn('dev', '当前会话未启用题库服务')
-      },
       onFlutterHotReload: () => {
         clientRunner?.triggerReload('hot-reload', '快捷键 r')
       },
@@ -469,7 +421,6 @@ async function runUp(options, logger) {
       },
       onMigrate: async () => {
         try {
-          if (tikuRunner) await tikuRunner.runMigrate()
           if (serverRunner) await serverRunner.runMigrate()
         } catch (err) {
           logger.error('dev', err.message)

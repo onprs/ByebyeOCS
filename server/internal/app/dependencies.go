@@ -11,7 +11,6 @@ import (
 	"github.com/onprs/ByebyeOCS/server/internal/platform/config"
 	"github.com/onprs/ByebyeOCS/server/internal/platform/fault"
 	"github.com/onprs/ByebyeOCS/server/internal/platform/runtimeconfig"
-	"github.com/onprs/ByebyeOCS/server/internal/questions"
 )
 
 func defaultDependencies(cfg config.Config) (Dependencies, error) {
@@ -27,13 +26,6 @@ func defaultDependencies(cfg config.Config) (Dependencies, error) {
 			return result, err
 		}
 		result.PaymentProvider = provider
-	}
-	if cfg.Questions.Enabled {
-		fork, err := questions.NewHTTPFork(cfg.Questions.URL, cfg.Questions.Token, cfg.Questions.Timeout)
-		if err != nil {
-			return result, err
-		}
-		result.Fork = fork
 	}
 	if localVerifier, enabled, err := localDevLoginVerifier(cfg); err != nil {
 		return result, err

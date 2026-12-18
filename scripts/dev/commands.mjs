@@ -32,13 +32,13 @@ export function printSummary({ options, dbState, clientRunner, logger }) {
   if (modules.admin) {
     rows.push(['管理员控制台', `http://127.0.0.1:${ports.admin}`, 'Vite HMR 实时热更新（已开启本地回环免登录）'])
   }
-  if (modules.tiku) {
+  if (modules.tiku && modules.server) {
     const panelUrl = modules.admin
       ? `http://127.0.0.1:${ports.admin}/panel/`
-      : `http://127.0.0.1:${ports.tiku}/panel/`
+      : `http://127.0.0.1:${ports.serverAdmin}/panel/`
     const panelNote = options.watch && modules.admin
-      ? '静态资源直读磁盘 0ms 热生效；改 Go 自动重编重启（已开启回环免登录）'
-      : '改 Go 自动重编重启（已开启回环免登录）'
+      ? '内嵌挂载于主服务管理口；静态资源直读磁盘 0ms 热生效（已开启回环免登录）'
+      : '内嵌挂载于主服务管理口（已开启回环免登录）'
     rows.push(['题库维护面板', panelUrl, panelNote])
   }
   if (modules.server) {
@@ -47,9 +47,6 @@ export function printSummary({ options, dbState, clientRunner, logger }) {
       : '默认关闭外部平台连接（可在 .local/dev-stack/server.yaml 自定义）'
     rows.push(['主服务 API', `User :${ports.serverUser} / Admin :${ports.serverAdmin}`, `改 Go/SQL 自动重编迁移重启 · ${loginNote}`])
   }
-  if (modules.tiku) {
-    rows.push(['题库服务 API', `http://127.0.0.1:${ports.tiku}`, '独立 PostgreSQL 与独立进程'])
-  }
   if (modules.prototypes) {
     rows.push(['设计原型预览', `http://127.0.0.1:${ports.prototypes}/review`, 'Vite HMR 合成数据原型'])
   }
@@ -57,7 +54,7 @@ export function printSummary({ options, dbState, clientRunner, logger }) {
     const dbDetail = dbState.backend === 'external'
       ? '外部 PostgreSQL'
       : `${dbState.backend === 'docker' ? 'Docker' : '本机实例'} 127.0.0.1:${dbState.port}`
-    rows.push(['开发数据库', dbDetail, '主库 byebyeocs_dev / 题库 byebyeocs_tiku_dev'])
+    rows.push(['开发数据库', dbDetail, '单主库 byebyeocs_dev（含内嵌题库 tiku schema）'])
   }
 
   for (const [label, url, note] of rows) {
@@ -66,14 +63,13 @@ export function printSummary({ options, dbState, clientRunner, logger }) {
   }
 
   if (process.stdin.isTTY) {
-    process.stdout.write('\n  快捷键：s 重启主服务 | t 重启题库 | r Flutter热重载 | R 热重启 | m 执行迁移 | d 同步设计变量 | p 地址 | h 帮助 | q 退出\n')
+    process.stdout.write('\n  快捷键：s 重启主服务 | r Flutter热重载 | R 热重启 | m 执行迁移 | d 同步设计变量 | p 地址 | h 帮助 | q 退出\n')
   }
   process.stdout.write('\n')
 }
 
 export function attachKeyboardShortcuts({
   onRestartServer,
-  onRestartTiku,
   onFlutterHotReload,
   onFlutterHotRestart,
   onMigrate,
@@ -128,9 +124,6 @@ export function attachKeyboardShortcuts({
       case 's':
         onRestartServer()
         break
-      case 't':
-        onRestartTiku()
-        break
       case 'r':
         onFlutterHotReload()
         break
@@ -148,7 +141,7 @@ export function attachKeyboardShortcuts({
         break
       case 'h':
       case '?':
-        logger.info('dev', '快捷键：s 重启主服务 | t 重启题库 | r Flutter热重载 | R Flutter热重启 | m 迁移 | d 生成设计变量 | p 打印地址 | q/Ctrl+C 退出')
+        logger.info('dev', '快捷键：s 重启主服务 | r Flutter热重载 | R Flutter热重启 | m 迁移 | d 生成设计变量 | p 打印地址 | q/Ctrl+C 退出')
         break
       default:
         break

@@ -27,22 +27,17 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            services/tiku/go.sum
+          cache-dependency-path: server/go.sum
       - name: Go 格式
         run: |
-          files=$(gofmt -l server/cmd server/internal services/tiku)
+          files=$(gofmt -l server/cmd server/internal)
           test -z "$files" || { printf '需要 gofmt：\n%s\n' "$files"; exit 1; }
       - name: 静态检查
         run: |
           go -C server vet ./...
-          go -C services/tiku vet ./...
       - name: 全部 Go 包与隔离集成测试
         env:
           BYEBYEOCS_TEST_DATABASE_DSN_FILE: ${{ runner.temp }}/byebyeocs-test.dsn
@@ -53,7 +48,6 @@ jobs:
       - name: 构建原生二进制并校验公开配置样例
         run: |
           make server
-          make tiku
           make test-configs
 
   admin:
@@ -108,14 +102,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            services/tiku/go.sum
+          cache-dependency-path: server/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -127,14 +117,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql
           sudo systemctl stop postgresql || true
-      - name: 验证 Windows 原生 Go 检查、主服务测试与题库构建
+      - name: 验证 Windows 原生 Go 检查与主服务测试
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           go -C server vet ./...
           go -C server test ./...
-          go -C services/tiku vet ./...
-          go -C services/tiku build -o "$env:RUNNER_TEMP\ocs-tiku-fork-check.exe" ./cmd/ocs-tiku-fork
+          go -C server build -o "$env:RUNNER_TEMP\byebyeocs-check.exe" ./cmd/byebyeocs
       - name: 验证入口脚本语法与环境自检（Ubuntu）
         if: runner.os == 'Linux'
         run: |

@@ -1,10 +1,10 @@
 # 生产运维与灾难恢复手册
 
-> **适用范围**：公开用户生产运维环境。首次安装、目录布局与反向代理配置请先阅读 [Linux 原生部署指南](../../deploy/README.md)；参数定义见 [主配置示例](../../configs/server.example.yaml) 与 [题库配置示例](../../configs/ocs-tiku.example.json)。
+> **适用范围**：公开用户生产运维环境。首次安装、目录布局与反向代理配置请先阅读 [Linux 原生部署指南](../../deploy/README.md)；参数定义见 [主配置示例](../../configs/server.example.yaml) 与 [题库配置示例](../../configs/tiku.example.json)。
 
 ## 1. 安全基线与运行隔离
 
-- **权限与网络隔离**：主服务（`byebyeocs`）与题库服务（`ocs-tiku`）分别使用独立的非 root 系统账号、独立的配置密钥目录（`0700`/`0600`）以及独立的 PostgreSQL 数据库与角色。业务进程仅监听 `127.0.0.1` 回环地址，公网 TLS 终结与 HTTP/2 由前置反向代理负责。
+- **权限与网络隔离**：服务进程（`byebyeocs`）运行在独立非 root 系统账号下，配置与密钥目录权限收敛为 `0700`/`0600`，使用专用 PostgreSQL 数据库与角色（内嵌题库位于同库 `tiku` schema 下）。业务进程仅监听 `127.0.0.1` 回环地址，公网 TLS 终结与 HTTP/2 由前置反向代理负责。
 - **显式变更原则**：生产实例启动时只读核对数据库迁移版本与每条 SQL 的 SHA-256 摘要，遇到空库、缺号、摘要不一致或高于当前二进制的版本时立即拒绝启动。任何版本升级均须先备份再显式执行迁移。
 - **凭据脱敏**：管理员密码、TOTP 种子、数据库 DSN、应用主密钥、身份索引密钥、ZPay 商户密钥与上游大模型 API 密钥均通过受保护文件注入，后台 API、前端界面与结构化日志均不回显明文秘密。
 
@@ -18,9 +18,9 @@
 2. **原生 HTTP 学习执行（`learning.execution_enabled`）**：
    - 依赖 `learning.enabled: true`，并填写独立的目标验证依据 `execution_evidence_reference`。
    - 所有者可在管理端“系统设置 → 运行安全”在线热调全局并发（`1–256`）、单账号并发（`1–global`）、单课同步章节并发（`1–64`）、上游最小请求间隔（`50ms–2s`）与自适应提速下限（`10ms–interval`），保存即时生效并原子写回主配置文件。
-3. **独立题库与全自动测验（`questions.enabled`）**：
-   - 在题库维护面板（管理端同域 `/panel/`）添加模型提供商、探测并保存上游模型（热加载并写回题库私密密钥文件），再为目标模型发布一对一的公开条目、微元价格版本与缓存期限。
-   - 在主服务配置内网回环 `questions.url` 与至少 16 字节的 `questions.token_file`；跨用户共享缓存默认关闭（需主服务 `questions.allow_shared_cache`、题库 `cache.shared_enabled` 与条目策略同时允许才生效）。
+3. **内嵌题库与全自动测验（`questions.enabled`）**：
+   - 在主服务配置中设置 `questions.enabled: true` 与 `questions.config_file`（默认同目录 `tiku.json`），在题库配置中启用维护面板并配置面板账号密码哈希。
+   - 登录管理端同域 `/panel/` 添加模型提供商、探测并保存上游模型（热加载并写回私密密钥文件），再为目标模型发布一对一的公开条目、微元价格版本与缓存期限；跨用户共享缓存默认关闭（需主服务 `questions.allow_shared_cache`、题库 `cache.shared_enabled` 与条目策略同时允许才生效）。
 4. **计费与 ZPay 在线收款（`payments.enabled` / `payments.charging_enabled`）**：
    - 生产模式开启收款或自动扣费时，强制要求 `operations.require_fresh_backup: true`。
    - 在主配置填写 ZPay（`zpayz.cn`）商户号、密钥文件及不含查询参数的 HTTPS `notify_url` / `return_url`；在管理端“系统设置 → 计费与价格”发布有效任务点单价（微元，1 分 = 10,000 微元）与舍入规则（`ceil` / `floor` / `half_up`），再开启对应扣费开关。未定价条目或题库返回 `usage_incomplete` 时系统自动跳过扣费并保留核对记录。
@@ -31,8 +31,8 @@
 
 `deploy/backup.sh` 读取 `/etc/byebyeocs/backup.env`（模板见 `deploy/backup.env.example`，文件须由 root 所有且权限 `0600`）：
 
-1. 分别对主数据库和已启用的题库数据库执行 `pg_dump --format=custom` 一致性转储（两库各自一致，不跨库锁定同一物理时刻）。
-2. 收集 `/etc/byebyeocs` 与 `/etc/ocs-tiku` 下的完整配置、当前主密钥、历史解密 keyring 及长期身份索引密钥，生成文件 SHA-256 清单。
+1. 对主数据库（包含 `public` 与内嵌题库 `tiku` schema）执行 `pg_dump --format=custom` 一致性转储（对历史双库部署仍可选兼容独立题库库）。
+2. 收集 `/etc/byebyeocs` 下的完整配置（`config.yaml`、`tiku.json`）、当前主密钥、历史解密 keyring、题库模型密钥及长期身份索引密钥，生成文件 SHA-256 清单。
 3. 使用 `age` 公钥流式加密归档，经 `scp` 以 `.partial` 临时名上传至异机 SSH 目录，远端核对 SHA-256 一致并原子重命名后，才更新主服务读取的 `secrets/backup-status.json`（`last_recoverable_at` 保守记为转储开始时刻）。
 4. 显式传入 `--local-only` 仅在本地生成加密归档用于临时维护，不会将 `offsite` 标为 `true`，也不会刷新生产恢复点状态。
 
@@ -55,8 +55,8 @@
 
 发生主机损毁或数据库故障需要从异机归档恢复生产服务时，严格按以下顺序执行：
 
-1. **切断入口与副作用**：关闭反向代理公网流量，停止目标主机上的 `byebyeocs.service` 与 `ocs-tiku.service`，切勿向受损实例继续写入。
-2. **解密并还原至新库**：先用 `restore-drill.sh` 校验归档完好，随后解密归档，还原 `/etc/byebyeocs` 与 `/etc/ocs-tiku` 配置及全部密钥环，使用 `pg_restore` 分别恢复主数据库与题库数据库到洁净的新数据库实例。
+1. **切断入口与副作用**：关闭反向代理公网流量，停止目标主机上的 `byebyeocs.service`，切勿向受损实例继续写入。
+2. **解密并还原至新库**：先用 `restore-drill.sh` 校验归档完好，随后解密归档，还原 `/etc/byebyeocs` 配置及全部密钥环，使用 `pg_restore` 恢复主数据库（含 `tiku` schema）到洁净的新数据库实例。
 3. **放置恢复门控并关闭外部开关**：在主服务 `storage.data_dir`（默认 `/var/lib/byebyeocs`）下创建空文件 `.recovery-required`（属主 `byebyeocs`），并在 `config.yaml` 中临时将 `learning.execution_enabled`、`payments.enabled` 与 `payments.charging_enabled` 设为 `false`。`.recovery-required` 存在期间，系统禁止派发新外部任务与产生新资金预占，仅开放账务核对、预占释放与已有支付回调收敛。
 4. **吊销恢复点残留会话并重放隐私闭户**：备份快照可能包含恢复点之后已被撤销的会话或已闭户的用户。在启动服务前，连接恢复后的主数据库执行以下事务：
    ```sql
@@ -87,7 +87,7 @@
    COMMIT;
    ```
    若备份时刻之后有已完成的闭户删除记录保存在外部合规台账中，额外执行 `SELECT public.reapply_privacy_closures(ARRAY['用户UUID']::uuid[]);` 补齐匿名化。
-5. **启动对账与解锁**：启动 `ocs-tiku` 与 `byebyeocs`，登录管理端核对账本借贷平衡、ZPay 渠道未决订单主动查单、在途预占释放与题库查询记录。确认无资金差异后，立即执行一次完整异机加密备份刷新恢复点，删除 `.recovery-required` 文件，按需恢复配置开关并重启服务开放公网访问。
+5. **启动对账与解锁**：启动 `byebyeocs.service`，登录管理端核对账本借贷平衡、ZPay 渠道未决订单主动查单、在途预占释放与题库查询记录。确认无资金差异后，立即执行一次完整异机加密备份刷新恢复点，删除 `.recovery-required` 文件，按需恢复配置开关并重启服务开放公网访问。
 
 ## 5. 加密主密钥平滑轮换
 
@@ -119,5 +119,5 @@
 ## 6. 日常水位监控与巡检要点
 
 - **磁盘三级保护**：数据分区使用率达 `70%` 时在管理端运行总览发出提醒；达 `80%` 时拒绝新学习任务派发、新数据导出与新充值下单；达 `90%` 时进入严格维护保护，仅允许必要释放与恢复操作。发现水位升高时优先检查日志目录、本地临时备份归档与过期导出文件。
-- **健康探针**：主服务管理监听（默认 `127.0.0.1:8091`）提供 `/health/live`（存活检查）与 `/health/ready`（数据库连通性及迁移就绪检查，停机排水期间返回 `503`）；题库服务提供 `/healthz` 与 `/readyz`。
+- **健康探针**：主服务管理监听（默认 `127.0.0.1:8091`）提供 `/health/live`（存活检查）与 `/health/ready`（数据库连通性及迁移就绪检查，停机排水期间返回 `503`）。
 - **隐私请求处理**：用户提交账号删除申请后，系统立即吊销其会话与平台执行授权；管理员在“隐私请求”页面核对无未决订单与在途预占后批准闭户，法定保留的不可变账本分录与审计记录自动脱离个人可识别信息。

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"github.com/onprs/ByebyeOCS/server/internal/platform/fault"
+	tikuconfig "github.com/onprs/ByebyeOCS/server/internal/tiku/config"
+	tikupanel "github.com/onprs/ByebyeOCS/server/internal/tiku/panel"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -74,13 +76,12 @@ type Payments struct {
 type Questions struct {
 	Enabled bool `yaml:"enabled"`
 	// AllowSharedCache 控制新查询是否允许使用跨用户共享缓存；默认按用户隔离。
-	// 是否真正命中共享缓存仍由题库服务自己的能力与配置决定。
-	AllowSharedCache bool          `yaml:"allow_shared_cache"`
-	URL              string        `yaml:"url"`
-	TokenFile        string        `yaml:"token_file" json:"-"`
-	Token            string        `yaml:"-" json:"-"`
-	Timeout          time.Duration `yaml:"timeout"`
-	Concurrency      int           `yaml:"concurrency"`
+	// 是否真正命中共享缓存仍由内嵌题库配置中的共享缓存开关共同决定。
+	AllowSharedCache bool `yaml:"allow_shared_cache"`
+	// ConfigFile 指向内嵌题库 JSON 配置文件（保存提供商、上游模型、密钥文件路径与维护面板设置）。
+	ConfigFile  string        `yaml:"config_file"`
+	Timeout     time.Duration `yaml:"timeout"`
+	Concurrency int           `yaml:"concurrency"`
 }
 type Operations struct {
 	DiskProtection     bool          `yaml:"disk_protection"`
@@ -112,7 +113,7 @@ func resolveRuntimeFiles(cfg *Config, path string) {
 			cfg.Auth.DecryptionKeyFiles[version] = filepath.Join(filepath.Dir(path), value)
 		}
 	}
-	for _, value := range []*string{&cfg.Auth.EncryptionKeyFile, &cfg.Auth.IdentityKeyFile, &cfg.Storage.DataDir, &cfg.Storage.AdminAssetsDir, &cfg.Storage.ClientAssetsDir, &cfg.Payments.KeyFile, &cfg.Questions.TokenFile} {
+	for _, value := range []*string{&cfg.Auth.EncryptionKeyFile, &cfg.Auth.IdentityKeyFile, &cfg.Storage.DataDir, &cfg.Storage.AdminAssetsDir, &cfg.Storage.ClientAssetsDir, &cfg.Payments.KeyFile, &cfg.Questions.ConfigFile} {
 		if *value != "" && !filepath.IsAbs(*value) {
 			*value = filepath.Join(filepath.Dir(path), *value)
 		}
@@ -128,7 +129,7 @@ func applyRuntimeEnv(cfg *Config, lookup LookupEnv) error {
 		{"BYEBYEOCS_AUTH_KEY_FILE", &cfg.Auth.EncryptionKeyFile}, {"BYEBYEOCS_IDENTITY_KEY_FILE", &cfg.Auth.IdentityKeyFile}, {"BYEBYEOCS_USER_ORIGIN", &cfg.Auth.UserOrigin}, {"BYEBYEOCS_ADMIN_ORIGIN", &cfg.Auth.AdminOrigin},
 		{"BYEBYEOCS_DATA_DIR", &cfg.Storage.DataDir}, {"BYEBYEOCS_ADMIN_ASSETS_DIR", &cfg.Storage.AdminAssetsDir}, {"BYEBYEOCS_CLIENT_ASSETS_DIR", &cfg.Storage.ClientAssetsDir},
 		{"BYEBYEOCS_ZPAY_MERCHANT_ID", &cfg.Payments.MerchantID}, {"BYEBYEOCS_ZPAY_KEY_FILE", &cfg.Payments.KeyFile}, {"BYEBYEOCS_ZPAY_NOTIFY_URL", &cfg.Payments.NotifyURL}, {"BYEBYEOCS_ZPAY_RETURN_URL", &cfg.Payments.ReturnURL},
-		{"BYEBYEOCS_TIKU_URL", &cfg.Questions.URL}, {"BYEBYEOCS_TIKU_TOKEN_FILE", &cfg.Questions.TokenFile},
+		{"BYEBYEOCS_TIKU_CONFIG_FILE", &cfg.Questions.ConfigFile},
 	} {
 		if value, ok := lookup(entry.key); ok {
 			*entry.target = value
@@ -167,13 +168,6 @@ func applyRuntimeEnv(cfg *Config, lookup LookupEnv) error {
 			return fault.New("payment_key_invalid", "支付密钥文件必须存在且仅所有者可读")
 		}
 		cfg.Payments.Key = strings.TrimSpace(string(data))
-	}
-	if cfg.Questions.Enabled {
-		data, err := ReadSecretFile(cfg.Questions.TokenFile)
-		if err != nil {
-			return fault.New("question_token_invalid", "题库令牌文件必须存在且仅所有者可读")
-		}
-		cfg.Questions.Token = strings.TrimSpace(string(data))
 	}
 	return nil
 }
@@ -323,18 +317,29 @@ func validateRuntime(cfg *Config) error {
 		return invalid("启用收费要求完整认证配置")
 	}
 	if cfg.Questions.Enabled {
-		parsed, err := url.Parse(cfg.Questions.URL)
-		if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return invalid("题库服务地址无效")
+		if !cfg.Auth.Enabled {
+			return invalid("题库功能要求先启用认证配置")
 		}
-		if parsed.Scheme != "https" {
-			address, e := netip.ParseAddr(parsed.Hostname())
-			if parsed.Scheme != "http" || e != nil || !address.IsLoopback() {
-				return invalid("题库服务须使用 HTTPS，回环连接可使用 HTTP")
+		if strings.TrimSpace(cfg.Questions.ConfigFile) == "" {
+			return invalid("启用题库时必须配置 questions.config_file")
+		}
+		tikuCfg, err := tikuconfig.Load(cfg.Questions.ConfigFile)
+		if err != nil {
+			return invalid("内嵌题库配置无效：" + err.Error())
+		}
+		if cfg.Mode == "production" {
+			if tikuCfg.AllowLoopbackUpstreams {
+				return invalid("生产模式禁止内嵌题库启用 allow_loopback_upstreams")
+			}
+			if tikuCfg.Panel.LocalAutoLogin {
+				return invalid("生产模式禁止内嵌题库面板启用 local_auto_login")
 			}
 		}
-		if !cfg.Auth.Enabled || len(cfg.Questions.Token) < 16 {
-			return invalid("题库服务要求启用认证并配置至少 16 字节的服务令牌")
+		if _, err := tikuconfig.LoadModelKeys(tikuCfg.Models); err != nil {
+			return invalid("内嵌题库模型密钥无效：" + err.Error())
+		}
+		if _, err := tikupanel.LoadCredentials(tikuCfg.Panel); err != nil {
+			return invalid("内嵌题库维护面板账号无效：" + err.Error())
 		}
 	}
 	if cfg.Questions.Timeout < time.Second || cfg.Questions.Timeout > 15*time.Minute || cfg.Questions.Concurrency < 1 || cfg.Questions.Concurrency > 16 {

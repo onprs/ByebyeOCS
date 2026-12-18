@@ -1,6 +1,6 @@
 # 前端与客户端架构
 
-> **适用范围**：开发维护环境，说明 Flutter 用户客户端（`apps/client_flutter/`）、React 管理员控制台（`apps/admin/`）与独立题库内嵌面板（`services/tiku/internal/platform/panel/`）的技术架构。
+> **适用范围**：开发维护环境，说明 Flutter 用户客户端（`apps/client_flutter/`）、React 管理员控制台（`apps/admin/`）与内嵌题库维护面板（`server/internal/tiku/panel/`）的技术架构。
 
 ## 1. Flutter 单工程跨三端用户客户端
 
@@ -38,9 +38,6 @@
 - **步进验证与幂等封装**：针对人工调账、审批退款等高危写接口，前端拦截服务端返回的近期验证要求错误码，弹出 `StepUpDialog` 完成密码或 TOTP 二次核验后，沿用原业务 `Idempotency-Key` 安全重试，防止重复记账。
 - **实时流与体验细节**：`useAdminEvents` 订阅 `/admin/api/v1/events` 驱动总览与列表增量刷新；内置 `useScrollMemory` 恢复跨页滚动位置，`useTableOverflowAffordance` 监听宽表滚动边界呈现渐变提示。
 
-## 3. 题库双前端边界（`services/tiku/`）
+## 3. 内嵌题库维护面板（`server/internal/tiku/panel/`）
 
-独立题库仓库内包含两套用途严格区分的前端资源，互不混用：
-
-1. **正式维护面板（`internal/platform/panel/assets/`）**：使用零构建运行时依赖的原生模块化脚本与共享 `tokens.css`，通过 Go `embed.FS` 直接编译进 `ocs-tiku-fork` 二进制并在 `/panel/` 路径提供服务（本地运行 `scripts/dev.mjs` 时通过热读代理直读磁盘实现 `0ms` 刷新）。
-2. **上游 v1 兼容前端（`services/tiku/frontend/`）**：仅服务于上游根包本地 SQLite 兼容模式与独立兼容构建脚本，不参与正式平台 `/panel/` 部署，主平台构建无需编译该目录。
+题库维护面板使用零构建运行时依赖的原生模块化脚本与共享 `tokens.css`（`server/internal/tiku/panel/assets/`），通过 Go `embed.FS` 直接编译进 `byebyeocs` 二进制并挂载在管理监听端口的 `/panel/` 路径下（本地运行 `scripts/dev.mjs` 时通过热读代理直读磁盘实现 `0ms` 刷新），同时保留独立的维护员/观察员会话与安全边界。

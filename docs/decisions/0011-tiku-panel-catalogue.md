@@ -16,4 +16,4 @@
 
 ## 当前落点与影响
 
-- 题库数据库第 4–8 号迁移与主数据库第 23–24 号迁移已完成此收敛，实施与联调细节见 [独立题库适配](../development/tiku-adaptation-audit.md) 与 [题库面板治理](../development/tiku-performance-panel-audit.md)。
+- 题库维护面板与公开目录存储现位于主服务 `server/internal/tiku/`（主库迁移 36 `tiku` schema）并挂载于管理监听端口 `/panel/`，面板仍保持独立维护会话、原子回写 `tiku.json` 与 `0600` 密钥文件及内存 `*tiku.Registry` 热替换；主平台 `questions` 模块继续通过进程内适配器读取 `question_offerings` 只读镜像并冻结查询快照，实施与联调细节见 [内嵌题库适配](../development/tiku-adaptation-audit.md) 与 [题库面板治理](../development/tiku-performance-panel-audit.md)。

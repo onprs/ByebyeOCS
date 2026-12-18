@@ -1,5 +1,5 @@
 // 开发隔离 PostgreSQL 管理：支持 Docker 容器、本机 PostgreSQL（initdb/pg_ctl）及外部 DSN。
-// 自动维护主库（byebyeocs_dev）与题库独立库（byebyeocs_tiku_dev）及各自角色。
+// 自动维护单主库（byebyeocs_dev，包含主服务表与内嵌题库 tiku schema）及专用角色。
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -18,8 +18,6 @@ import {
 
 export const MAIN_DB_USER = 'byebyeocs_main'
 export const MAIN_DB_NAME = 'byebyeocs_dev'
-export const TIKU_DB_USER = 'byebyeocs_tiku'
-export const TIKU_DB_NAME = 'byebyeocs_tiku_dev'
 
 export function workspaceHash(stateDir) {
   return crypto.createHash('sha256').update(path.resolve(stateDir)).digest('hex').slice(0, 8)
@@ -113,7 +111,7 @@ function ensureRandomPassword(filePath) {
   return value
 }
 
-function buildRoleAndDatabaseSql(mainPassword, tikuPassword) {
+function buildRoleAndDatabaseSql(mainPassword) {
   return [
     `DO $$`,
     `BEGIN`,
@@ -122,18 +120,10 @@ function buildRoleAndDatabaseSql(mainPassword, tikuPassword) {
     `  ELSE`,
     `    ALTER ROLE ${MAIN_DB_USER} WITH LOGIN PASSWORD '${mainPassword}';`,
     `  END IF;`,
-    `  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${TIKU_DB_USER}') THEN`,
-    `    CREATE ROLE ${TIKU_DB_USER} LOGIN PASSWORD '${tikuPassword}';`,
-    `  ELSE`,
-    `    ALTER ROLE ${TIKU_DB_USER} WITH LOGIN PASSWORD '${tikuPassword}';`,
-    `  END IF;`,
     `END $$;`,
     `SELECT 'CREATE DATABASE ${MAIN_DB_NAME} OWNER ${MAIN_DB_USER} ENCODING ''UTF8'''`,
     `  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${MAIN_DB_NAME}')\\gexec`,
-    `SELECT 'CREATE DATABASE ${TIKU_DB_NAME} OWNER ${TIKU_DB_USER} ENCODING ''UTF8'''`,
-    `  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${TIKU_DB_NAME}')\\gexec`,
     `ALTER DATABASE ${MAIN_DB_NAME} OWNER TO ${MAIN_DB_USER};`,
-    `ALTER DATABASE ${TIKU_DB_NAME} OWNER TO ${TIKU_DB_USER};`,
     '',
   ].join('\n')
 }
@@ -158,28 +148,20 @@ async function pickDockerPostgresImage(dockerBin, requestedImage) {
 export async function ensureDatabase(options, logger) {
   const secretsDir = path.join(options.stateDir, 'secrets')
   const mainDsnFile = path.join(secretsDir, 'main-database.dsn')
-  const tikuDsnFile = path.join(secretsDir, 'tiku-database.dsn')
 
   // 1. 外部数据库模式
   if (options.dbMode === 'external') {
     const usingExternalServerCfg = Boolean(options.serverConfig)
-    const usingExternalTikuCfg = Boolean(options.tikuConfig)
     const mainDsn = options.mainDsn || (fs.existsSync(mainDsnFile) ? fs.readFileSync(mainDsnFile, 'utf8').trim() : '')
-    const tikuDsn = options.tikuDsn || (fs.existsSync(tikuDsnFile) ? fs.readFileSync(tikuDsnFile, 'utf8').trim() : '')
     if (options.modules.server && !usingExternalServerCfg && !mainDsn) {
       throw new Error('external 数据库模式需要提供 --main-dsn（或 --server-config 指定已有配置）')
     }
-    if (options.modules.tiku && !usingExternalTikuCfg && !tikuDsn) {
-      throw new Error('external 数据库模式且启用题库时，需要提供独立的 --tiku-dsn（或 --tiku-config 指定已有配置）')
-    }
     if (mainDsn) writePrivateFile(mainDsnFile, `${mainDsn}\n`)
-    if (tikuDsn) writePrivateFile(tikuDsnFile, `${tikuDsn}\n`)
     logger.info('db', '使用外部 PostgreSQL 连接（跳过本地数据库生命周期管理）')
     return {
       backend: 'external',
       managed: false,
       mainDsnFile,
-      tikuDsnFile,
       stop: async () => {},
     }
   }
@@ -202,7 +184,7 @@ export async function ensureDatabase(options, logger) {
           `未找到可用的本地 PostgreSQL 环境：\n` +
           `  - Docker 不可用（${dockerInfo.reason}）\n` +
           `  - 本机未检测到完整的 PostgreSQL 命令（initdb / pg_ctl / psql）\n` +
-          `请安装并启动 Docker，或安装 PostgreSQL 16+，或使用 --main-dsn / --tiku-dsn 连接外部数据库。`
+          `请安装并启动 Docker，或安装 PostgreSQL 16+，或使用 --main-dsn 连接外部数据库。`
         )
       }
     }
@@ -220,9 +202,8 @@ export async function ensureDatabase(options, logger) {
 
   const adminPassword = ensureRandomPassword(path.join(secretsDir, 'pg-admin.password'))
   const mainPassword = ensureRandomPassword(path.join(secretsDir, 'pg-main.password'))
-  const tikuPassword = ensureRandomPassword(path.join(secretsDir, 'pg-tiku.password'))
   const pgPort = options.ports.pg
-  const initSql = buildRoleAndDatabaseSql(mainPassword, tikuPassword)
+  const initSql = buildRoleAndDatabaseSql(mainPassword)
 
   if (chosenBackend === 'docker') {
     const result = await startDockerPostgres({
@@ -236,8 +217,7 @@ export async function ensureDatabase(options, logger) {
       logger,
     })
     writePrivateFile(mainDsnFile, `postgres://${MAIN_DB_USER}:${mainPassword}@127.0.0.1:${pgPort}/${MAIN_DB_NAME}?sslmode=disable\n`)
-    writePrivateFile(tikuDsnFile, `postgres://${TIKU_DB_USER}:${tikuPassword}@127.0.0.1:${pgPort}/${TIKU_DB_NAME}?sslmode=disable\n`)
-    return { ...result, mainDsnFile, tikuDsnFile }
+    return { ...result, mainDsnFile }
   }
 
   const result = await startLocalPostgres({
@@ -249,8 +229,7 @@ export async function ensureDatabase(options, logger) {
     logger,
   })
   writePrivateFile(mainDsnFile, `postgres://${MAIN_DB_USER}:${mainPassword}@127.0.0.1:${pgPort}/${MAIN_DB_NAME}?sslmode=disable\n`)
-  writePrivateFile(tikuDsnFile, `postgres://${TIKU_DB_USER}:${tikuPassword}@127.0.0.1:${pgPort}/${TIKU_DB_NAME}?sslmode=disable\n`)
-  return { ...result, mainDsnFile, tikuDsnFile }
+  return { ...result, mainDsnFile }
 }
 
 async function startDockerPostgres({ dockerBin, stateDir, pgPort, pgImage, adminPassword, initSql, logger }) {
@@ -325,16 +304,16 @@ async function startDockerPostgres({ dockerBin, stateDir, pgPort, pgImage, admin
     throw new Error(`Docker PostgreSQL 容器 ${container} 在 45 秒内未就绪，请检查 "docker logs ${container}"`)
   }
 
-  // 幂等初始化双独立角色与双独立数据库
+  // 幂等初始化主库角色与数据库
   const sqlRes = await runCommand(
     dockerBin,
     ['exec', '-i', container, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
     { input: initSql, timeoutMs: 15000 }
   )
   if (sqlRes.code !== 0) {
-    throw new Error(`初始化主库与题库角色失败：${(sqlRes.stderr || sqlRes.stdout).trim()}`)
+    throw new Error(`初始化数据库角色失败：${(sqlRes.stderr || sqlRes.stdout).trim()}`)
   }
-  logger.success('db', `PostgreSQL 已就绪（Docker · 127.0.0.1:${pgPort} · 主库 ${MAIN_DB_NAME} / 题库 ${TIKU_DB_NAME}）`)
+  logger.success('db', `PostgreSQL 已就绪（Docker · 127.0.0.1:${pgPort} · 数据库 ${MAIN_DB_NAME}）`)
 
   return {
     backend: 'docker',
@@ -418,9 +397,9 @@ async function startLocalPostgres({ pgTools, stateDir, pgPort, adminPassword, in
     }
   )
   if (sqlRes.code !== 0) {
-    throw new Error(`初始化主库与题库角色失败：${(sqlRes.stderr || sqlRes.stdout).trim()}`)
+    throw new Error(`初始化数据库角色失败：${(sqlRes.stderr || sqlRes.stdout).trim()}`)
   }
-  logger.success('db', `PostgreSQL 已就绪（本机实例 · 127.0.0.1:${pgPort} · 主库 ${MAIN_DB_NAME} / 题库 ${TIKU_DB_NAME}）`)
+  logger.success('db', `PostgreSQL 已就绪（本机实例 · 127.0.0.1:${pgPort} · 数据库 ${MAIN_DB_NAME}）`)
 
   return {
     backend: 'local-pg',

@@ -2,16 +2,15 @@
 
 > **适用范围**：全栈接口设计规范。主服务的精确路径、请求体、响应 Schema 与状态码定义以仓库根目录 [api/openapi.yaml](../../api/openapi.yaml) 为唯一机器可读契约（测试套件自动对实际 HTTP 响应执行 OpenAPI Schema 校验）。
 
-## 1. 四类接口面与网络边界
+## 1. 三类接口面与网络边界
 
-系统按受众与信任级别将 HTTP 接口划分为四个互不穿透的边界：
+系统按受众与信任级别将 HTTP 接口划分为三个互不穿透的边界（主服务与内嵌 `ByebyeOCS-Tiku` 核心之间走进程内接口，不再暴露独立的内部 HTTP 端口）：
 
 | 接口面 | 默认监听与路径前缀 | 认证方式 | 用途说明 |
 | --- | --- | --- | --- |
 | 用户端接口 | `127.0.0.1:8090` `/api/v1/*` | Web 同源 Cookie + CSRF；原生端 Bearer 访问令牌 | 服务于 Flutter Web/Android/iOS 客户端的身份、课程、安排、任务、题库查询、钱包、SSE 与隐私请求 |
 | 管理端接口 | `127.0.0.1:8091` `/admin/api/v1/*`（另含 `/health/*` 与 `/payments/callbacks/zpay`） | 管理员同源 Cookie + CSRF + RBAC（支付回调走渠道验签） | 服务于 React 管理员控制台的运行监控、用户与任务管控、对账调账、参数热调与隐私复核 |
-| 题库内部与查询接口 | `127.0.0.1:8092` `/internal/v1/offerings`、`/api/v2/*`（兼容 `/api/search`） | `Authorization: Bearer <32+字符服务令牌>` | 仅供主服务在内网或回环网络同步公开模型目录、执行幂等查题与发起错误缓存失效 |
-| 题库维护面板接口 | `127.0.0.1:8092` `/panel/api/*`（经管理端域名同源代理 `/panel/`） | 面板独立 `HttpOnly` `SameSite=Strict` Cookie + 精确 `Origin` + CSRF | 仅供题库维护员管理提供商、上游模型、公开价格版本、缓存与面板设置 |
+| 题库维护面板接口 | `127.0.0.1:8091` `/panel/` 与 `/panel/api/*`（同域挂载于管理端监听） | 面板独立 `HttpOnly` `SameSite=Strict` Cookie + 精确 `Origin` + CSRF | 仅供题库维护员管理提供商、上游模型、公开价格版本、缓存与面板设置 |
 
 ## 2. 通用数据编码与幂等契约
 

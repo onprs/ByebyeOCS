@@ -20,11 +20,11 @@
 
 仓库根目录下的 `prototypes/` 保存了项目第一阶段用于评审三套外观与核心交互流的 React 原型工程。该工程与正式生产代码完全解耦：
 
-| 维度 | `prototypes/` 视觉原型 | 正式生产三端（`apps/*`、`services/tiku`） |
+| 维度 | `prototypes/` 视觉原型 | 正式生产三端（`apps/*`、`server/internal/tiku/panel`） |
 | --- | --- | --- |
 | 数据与状态 | 浏览器内存与 `localStorage` 合成数据，含顶部“演示场景”控制条 | PostgreSQL 持久化存储、REST + SSE 实时同步，无任何演示控制条 |
 | 认证与权限 | 前端模拟角色切换，无密码校验与服务端拦截 | 学习通探针绑定、Web Cookie/CSRF、原生双令牌、管理员 Argon2id + TOTP + RBAC |
-| 题库与计费 | 本地静态模型数组与模拟两阶段点击入账 | 独立 `ocs-tiku-fork` 服务、`/panel/` 面板目录同步、整数分复式账本与 ZPay 验签 |
+| 题库与计费 | 本地静态模型数组与模拟两阶段点击入账 | 内嵌 `ByebyeOCS-Tiku` 核心、`/panel/` 面板目录同步、整数分复式账本与 ZPay 验签 |
 | 移动端实现 | React 窄屏容器模拟 | 真实 Flutter 跨平台工程（Web / Android / iOS） |
 
 ### 原型回归检查命令

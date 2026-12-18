@@ -1,6 +1,6 @@
 # 身份认证、会话与密钥架构
 
-> **适用范围**：安全与认证架构规范，对应 `server/internal/auth`、`server/internal/platform/config` 及独立题库 `services/tiku/internal/platform/panel`。
+> **适用范围**：安全与认证架构规范，对应 `server/internal/auth`、`server/internal/platform/config` 及内嵌题库维护面板 `server/internal/tiku/panel`。
 
 ## 1. 三类身份隔离模型
 

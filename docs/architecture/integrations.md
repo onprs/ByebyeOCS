@@ -1,6 +1,6 @@
-# 学习通与独立题库集成架构
+# 学习通与内嵌题库集成架构
 
-> **适用范围**：开发维护环境，说明独立学习通原生协议包（`github.com/onprs/ByebyeOCS-Chaoxing`）及其在主服务中的薄适配层（`server/internal/adapters/chaoxing`），以及主服务与 `services/tiku` 独立题库之间的跨服务集成契约。
+> **适用范围**：开发维护环境，说明独立学习通原生协议包（`github.com/onprs/ByebyeOCS-Chaoxing`）及其在主服务中的薄适配层（`server/internal/adapters/chaoxing`），以及独立纯 Go 题库核心库（`github.com/onprs/ByebyeOCS-Tiku`）及其内嵌宿主与适配层（`server/internal/tiku`、`server/internal/adapters/tiku`）。
 
 ## 1. 学习通原生 HTTP 适配器（`ByebyeOCS-Chaoxing` + `adapters/chaoxing`）
 
@@ -22,19 +22,19 @@
 4. **未支持活动类型（`other`）**：直播、讨论、复杂互动题等未验证类型如实标记为未支持，保留任务点计数而不伪造执行。
 5. **真实播放证据分离**：原生 HTTP 请求不启动真实音视频解码渲染，因此所有由 `HTTPExecutor` 执行的任务均如实标记 `media_evidence.available = false`。
 
-## 2. 独立题库（`ByebyeOCS-Tiku`）跨服务契约
+## 2. 内嵌题库核心库（`ByebyeOCS-Tiku` + `adapters/tiku`）集成契约
 
-主平台通过内网/回环 HTTP 与 Bearer 服务令牌调用独立题库服务，上游模型凭据与计费账本严格解耦（见 [决策 0006](../decisions/0006-tiku-fork-token-billing.md) 与 [决策 0011](../decisions/0011-tiku-panel-catalogue.md)）：
+答题核心（多协议大模型客户端、题目规范化、多模态转述/转写、精确缓存与答题引擎）独立维护于纯 Go 核心库 `github.com/onprs/ByebyeOCS-Tiku`（零数据库与 HTTP 服务依赖）；主服务在 `server/internal/tiku` 提供 PostgreSQL `tiku` schema 存储、配置热加载与 `/panel/` 维护面板，并通过 `server/internal/adapters/tiku` 在进程内实现 `questions.ForkClient` 接口，使上游模型凭据、公开目录与主平台计费账本严格解耦（见 [决策 0006](../decisions/0006-tiku-fork-token-billing.md) 与 [决策 0011](../decisions/0011-tiku-panel-catalogue.md)）：
 
 ### 2.1 公开模型目录镜像同步
 
 - 题库维护员在 `/panel/` 配置提供商与上游模型后，一对一发布公开条目（含稳定条目 UUID、公开标识 `offering_id`、绑定上游 `provider_ref`、显示名称、视觉与音频支持标志、有效最大输出预算 `max_output_tokens`、微元费率版本及允许的缓存期限）。
-- 主平台通过 `GET /internal/v1/offerings` 定期及按需同步公开目录至本地 `question_offerings` 镜像表，校验字段合法性与模型健康状态；用户界面仅展示可见条目名称与图片/音频支持标记。
+- 主平台通过进程内适配器的 `ListOfferings` 定期及按需同步公开目录至本地 `question_offerings` 镜像表，校验字段合法性与模型健康状态；用户界面仅展示可见条目名称与图片/音频支持标记。
 
-### 2.2 v2 精确缓存、多模态转述/转写与答案规范
+### 2.2 精确缓存、多模态转述/转写与答案规范
 
-主平台调用 `POST /api/v2/answers` 时携带稳定的 `Idempotency-Key`、公开条目对应的模型引用、缓存作用域（默认 `user` 级 HMAC 隔离键；仅在主平台、题库全局及条目三级开关同时开启时允许 `shared`）与请求级 `cache_policy: {allow, ttl_days}`：
+主平台通过进程内适配器的 `Query` 调用核心库 `tiku.Service.Query` 时携带稳定的 `IdempotencyKey`、公开条目对应的模型引用、缓存作用域（默认 `user` 级 HMAC 隔离键；仅在主平台、题库全局及条目三级开关同时开启时允许 `shared`）与请求级 `cache_policy: {allow, ttl_days}`：
 
 - **严格精确缓存**：缓存键综合规范化后的题型、题干、完整选项序列、图片与音频内容 SHA-256、提示词/规范化版本（含 `/choice-text-v2`）、实际作答与辅助转述/转写模型的端点/密钥摘要及有效输出预算。任何一项不同均视为未命中，严禁用历史模糊相似题充当缓存。
-- **完整选项保留与重排映射**：v2 解析器完整保留单选题与判断题 `<answer>` 中的完整选项文本（防止 `HTTP`、`WHO`、`true` 等多字符答案被截断为首字母），主平台拿到答案后结合当前试卷实时选项文本与字母做双向一致性映射，遇到冲突或无法唯一映射时停止提交并支持在用户显式重试时开启最多三代重查。
-- **图片转述与音频转写槽位**：当题目包含图片或音频而用户所选主模型不支持对应原生输入时，题库服务可自动调用配置的 `caption_model_id` 或 `transcribe_model_id` 先生成客观图面转述或音频逐字转写，再交由主模型作答；响应中的 `usage.calls` 数组分别列出 `caption`、`transcribe` 与 `answer` 槽位的 token 消耗，账目完全透明。
+- **完整选项保留与重排映射**：解析器完整保留单选题与判断题 `<answer>` 中的完整选项文本（防止 `HTTP`、`WHO`、`true` 等多字符答案被截断为首字母），主平台拿到答案后结合当前试卷实时选项文本与字母做双向一致性映射，遇到冲突或无法唯一映射时停止提交并支持在用户显式重试时开启最多三代重查。
+- **图片转述与音频转写槽位**：当题目包含图片或音频而用户所选主模型不支持对应原生输入时，题库核心自动调用配置的 `caption_model_id` 或 `audio_model_id` 先生成客观图面转述或音频逐字转写，再交由主模型作答；响应中的 `usage.calls` 数组分别列出 `caption`、`audio` 与 `answer` 槽位的 token 消耗，账目完全透明。

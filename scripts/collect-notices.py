@@ -41,7 +41,7 @@ def json_stream(content):
 environment = os.environ.copy()
 environment.update({"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": architecture})
 modules = {}
-for module in ("server", "services/tiku"):
+for module in ("server",):
     result = subprocess.run(["go", "-C", str(root / module), "list", "-deps", "-json", "./cmd/..."], env=environment, check=True, capture_output=True, text=True)
     for package in json_stream(result.stdout):
         dependency = package.get("Module", {})

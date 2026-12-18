@@ -15,8 +15,8 @@ ByebyeOCS 是面向学习通用户的自托管课程进度管理与自动任务�
 
 | 路径 | 职责定位 | 关键边界 |
 | --- | --- | --- |
-| `server/` | Go 主服务：身份认证、课程同步、学习安排、任务调度、原生执行、复式账本、支付对账、题库编排、SSE 事件、隐私与运维保护 | PostgreSQL 唯一正式主库（35 个连续迁移）；启动只读校验 schema，绝不自动迁移或生成业务数据 |
-| `services/tiku/` | 独立模块化题库子模块（`ByebyeOCS-Tiku`），兼容 OCS v1 搜索并提供 v2 精确缓存、token 明细与 `/panel/` 维护面板 | 使用独立 PostgreSQL 库与角色（9 个连续迁移）；上游模型地址与 API 密钥仅存于此服务 |
+| `server/` | Go 主服务：身份认证、课程同步、学习安排、任务调度、原生执行、复式账本、支付对账、题库编排与内嵌 `/panel/` 维护面板、SSE 事件、隐私与运维保护 | PostgreSQL 唯一正式单主库（36 个连续迁移，含内嵌题库 `tiku` schema）；引入独立核心库 `ByebyeOCS-Chaoxing` 与 `ByebyeOCS-Tiku`；启动只读校验 schema，绝不自动迁移或生成业务数据 |
+| `github.com/onprs/ByebyeOCS-Tiku`（独立仓库） | 独立纯 Go 题库核心库：多协议大模型客户端、题目规范化、多模态转述/转写、精确缓存与答题引擎 | 零数据库、零 HTTP 服务依赖，由主服务通过 `go.mod` 直接导入并注入 PostgreSQL `Store` 运行 |
 | `apps/admin/` | 正式 React 19 + TypeScript 管理员控制台 | 对接真实管理端 REST/SSE 接口，无演示开关；侧栏同域跳转 `/panel/` |
 | `apps/client_flutter/` | 正式用户客户端（同一套源码构建 Web、Android、iOS） | Web 走同源 HttpOnly Cookie + CSRF；原生端走安全存储与旋转刷新令牌 |
 | `api/openapi.yaml` | 主服务完整 REST 与 SSE 接口契约 | 统一规范十进制字符串金额、乐观锁版本、幂等键、游标分页与结构化错误码 |

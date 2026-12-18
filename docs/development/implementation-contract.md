@@ -1,10 +1,10 @@
 # 跨模块工程实现契约
 
-> **适用范围**：开发维护环境。本文规定 `server/`、`services/tiku/`、`apps/admin/` 与 `apps/client_flutter/` 在新增或修改业务功能时必须共同遵守的底层编码契约。
+> **适用范围**：开发维护环境。本文规定 `server/`、`apps/admin/` 与 `apps/client_flutter/` 在新增或修改业务功能时必须共同遵守的底层编码契约。
 
 ## 1. 模块边界与构建隔离
 
-1. **双 Go 模块严格隔离**：主服务模块路径为 `github.com/onprs/ByebyeOCS/server`（使用 `go -C server` 构建测试），独立题库模块位于 `services/tiku`（使用 `go -C services/tiku` 构建测试）。保留的早期协议研究目录不纳入任何正式模块或打包流程。
+1. **Go 模块与核心库边界**：主服务模块路径为 `github.com/onprs/ByebyeOCS/server`（使用 `go -C server` 构建测试），通过 `go.mod` 引入独立纯 Go 核心库 `github.com/onprs/ByebyeOCS-Chaoxing` 与 `github.com/onprs/ByebyeOCS-Tiku`。保留的早期协议研究目录不纳入任何正式模块或打包流程。
 2. **双端口路由注册边界**：用户接口统一挂载于 `/api/v1/*`，管理员接口统一挂载于 `/admin/api/v1/*`，ZPay 支付回调仅挂载于管理监听 `/payments/callbacks/zpay`。严禁将管理接口注册到用户监听 `ServeMux`，未匹配的保留前缀一律返回 JSON `404`。
 3. **跨平台文件兼容**：仓库同时支持在 Ubuntu/Linux 与 Windows 下开发测试。路径拼接统一使用 `filepath.Join` / `path.join`；Go 配置模块对私钥/DSN 文件的 `0600` POSIX 权限位检查在非 Windows 系统强制执行，在 Windows 开发环境按操作系统语义豁免。
 

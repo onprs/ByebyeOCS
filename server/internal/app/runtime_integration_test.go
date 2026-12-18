@@ -74,6 +74,7 @@ type runtimeFixture struct {
 
 type fixtureOptions struct {
 	fork        questions.ForkClient
+	setupTiku   func(adminOrigin string) string
 	platform    learning.Platform
 	executor    learning.Executor
 	charging    bool
@@ -113,6 +114,10 @@ func newRuntimeFixture(t *testing.T, options ...fixtureOptions) *runtimeFixture 
 		cfg.Questions.AllowSharedCache = option.sharedCache
 		if option.fork != nil {
 			deps.Fork = option.fork
+			cfg.Questions.Enabled = true
+		}
+		if option.setupTiku != nil {
+			cfg.Questions.ConfigFile = option.setupTiku(cfg.Auth.AdminOrigin)
 			cfg.Questions.Enabled = true
 		}
 	}

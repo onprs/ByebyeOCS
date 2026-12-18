@@ -1,19 +1,19 @@
 # 数据库与迁移架构
 
-> **适用范围**：开发维护环境，说明主服务 PostgreSQL 数据库（34 个连续迁移）与独立题库 PostgreSQL 数据库（8 个连续迁移）的模型设计、事务锁顺序与演进规则。
+> **适用范围**：开发维护环境，说明主服务单 PostgreSQL 数据库（36 个连续迁移，涵盖 `public` 业务表与内嵌题库 `tiku` schema）的模型设计、事务锁顺序与演进规则。
 
 ## 1. PostgreSQL 唯一存储基线与显式迁移
 
 系统将 **PostgreSQL 16+** 作为唯一正式持久化引擎（见 [决策 0004](../decisions/0004-postgresql.md)），利用行级锁（`FOR UPDATE` / `SKIP LOCKED`）、可重复读快照事务、部分唯一索引与延迟/检查约束保障高并发调度与资金账本严密一致，不维护 SQLite 生产分支或双库 ORM 抽象。
 
-两套服务共享相同的迁移安全铁律：
+数据库迁移严格遵守以下铁律：
 
-- **显式执行与咨询锁**：仅 `byebyeocs migrate up` 与 `ocs-tiku-fork migrate` 会执行建表与结构变更，执行前获取 PostgreSQL 咨询锁串行化并发调用；单版本 SQL 与迁移元数据记录在同一事务中原子提交。
+- **显式执行与咨询锁**：仅 `byebyeocs migrate up` 会执行建表与结构变更，执行前获取 PostgreSQL 咨询锁串行化并发调用；单版本 SQL 与迁移元数据记录在同一事务中原子提交。
 - **启动强校验**：`serve` 与 `doctor` 启动时逐条比对内置迁移文件的编号连续性、文件名与内容 SHA-256 校验和；若发现数据库未初始化、缺号、历史迁移被篡改或数据库版本高于当前二进制，立即报错退出。
 
-## 2. 主数据库领域模型（34 个连续迁移）
+## 2. 主数据库领域模型（36 个连续迁移）
 
-主数据库位于 `server/internal/platform/postgres/migrations/`（`000001` 至 `000034`），按业务领域划分为六大表族：
+数据库迁移位于 `server/internal/platform/postgres/migrations/`（`000001` 至 `000036`），按业务领域划分为六大 `public` 表族与独立的 `tiku` schema：
 
 ### 2.1 身份、会话与隐私（迁移 01, 03, 08, 15）
 
@@ -50,14 +50,14 @@
 - `audit_logs`：记录管理员与关键系统动作的不可变脱敏审计轨迹。
 - `learning_outbox`、`event_stream_heads`、`event_stream_entries`：承接业务事务写入的 Outbox 事件，经串行桥接分配严格单调递增的投递流序号。
 
-## 3. 独立题库数据库模型（8 个连续迁移）
+## 3. 内嵌题库 Schema 模型（主库迁移 36）
 
-题库库位于 `services/tiku/internal/platform/store/migrations/`（`000001` 至 `000008`），统一建于 `tiku` schema 下：
+第 36 号迁移 `server/internal/platform/postgres/migrations/000036_embedded_tiku.sql` 在同一 PostgreSQL 实例内幂等创建 `tiku` schema 全套表、索引与价格版本不可变触发器（兼容从旧独立题库库迁移或单库全新初始化）：
 
 - `tiku.offerings` 与 `tiku.offering_price_versions`：维护公开模型条目（通过部分唯一索引强制每个活跃上游模型最多绑定一个未删除的公开条目，支持软删除释放绑定并保留历史引用）及只追加的微元价格版本历史。
 - `tiku.model_overrides`、`tiku.model_tests`：记录模型启停覆盖状态与连通性/功能测试结果。
-- `tiku.requests`、`tiku.queries`、`tiku.model_calls`：保存客户端幂等键与请求指纹摘要、规范化题目与响应载荷（到期自动脱敏清理正文，永久保留幂等摘要与 token 统计防重放）及作答/视觉转述槽位调用明细。
-- `tiku.cache_entries`：按规范化题目、选项、图片哈希、模型连接/密钥指纹、输出预算与策略期限存储精确答案缓存及主动失效原因。
+- `tiku.requests`、`tiku.queries`、`tiku.model_calls`：保存客户端幂等键与请求指纹摘要、规范化题目与响应载荷（到期自动脱敏清理正文，永久保留幂等摘要与 token 统计防重放）及作答/视觉转述/音频转写槽位调用明细。
+- `tiku.cache_entries`：按规范化题目、选项、图片与音频哈希、模型连接/密钥指纹、输出预算与策略期限存储精确答案缓存及主动失效原因。
 - `tiku.panel_audit`：记录 `/panel/` 维护面板的所有配置、发布与缓存失效审计日志。
 
 ## 4. 并发锁顺序与防死锁准则

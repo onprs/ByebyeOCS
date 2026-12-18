@@ -91,7 +91,7 @@ def render(spec):
     content = "\n".join(css)
     return {
         ROOT / "apps/admin/src/styles/tokens.css": content,
-        ROOT / "services/tiku/internal/platform/panel/assets/tokens.css": content,
+        ROOT / "server/internal/tiku/panel/assets/tokens.css": content,
         ROOT / "apps/client_flutter/lib/design/palette_data.dart": "\n".join(dart),
     }
 

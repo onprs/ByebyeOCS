@@ -1,6 +1,6 @@
 // 本地开发同源反向代理：
 // 1. 用户端同源入口（默认 127.0.0.1:5188）：/api/* 透传主服务（SSE 无缓冲），其余 HTTP/WebSocket 透传 Flutter Dev 或静态构建产物。
-// 2. 题库面板热读代理（默认 127.0.0.1:18092）：/panel/ 静态资源实时直读磁盘，/panel/api/* 透传题库 Go 服务。
+// 2. 题库面板热读代理（默认 127.0.0.1:18092）：/panel/ 静态资源实时直读磁盘，/panel/api/* 透传主服务管理端口内嵌面板。
 
 import fs from 'node:fs'
 import http from 'node:http'

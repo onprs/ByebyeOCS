@@ -11,12 +11,9 @@ RELEASE_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 PREFIX=$DEFAULT_PREFIX
 CONFIG_DIR=$DEFAULT_CONFIG_DIR
 DATA_DIR=$DEFAULT_DATA_DIR
-TIKU_CONFIG_DIR=$DEFAULT_TIKU_CONFIG_DIR
 SERVICE_USER=$DEFAULT_SERVICE_USER
-TIKU_USER=$DEFAULT_TIKU_USER
 NO_SYSTEMD=0
 NO_SERVICE_USER=0
-SKIP_TIKU=0
 FORCE=0
 USER_ORIGIN=""
 ADMIN_ORIGIN=""
@@ -26,17 +23,14 @@ usage() {
   cat <<'EOF'
 用法：sudo ./deploy/install.sh [选项]
 
-从当前发布目录安装 ByebyeOCS。默认路径：
-  /opt/byebyeocs、/etc/byebyeocs、/var/lib/byebyeocs、/etc/ocs-tiku
+从当前发布目录安装 ByebyeOCS（单二进制，含内嵌题库核心与 /panel/ 维护面板）。默认路径：
+  /opt/byebyeocs、/etc/byebyeocs、/var/lib/byebyeocs
 
 选项：
   --prefix DIR                 程序版本目录
-  --config-dir DIR             主服务配置目录
-  --data-dir DIR               主服务数据目录
-  --tiku-config-dir DIR        题库配置目录
-  --service-user NAME          主服务非 root 用户（默认 byebyeocs）
-  --tiku-user NAME             题库非 root 用户（默认 ocs-tiku）
-  --skip-tiku                  只安装主服务二进制和单元，不创建题库配置/单元
+  --config-dir DIR             服务配置目录（同时存放 config.yaml、tiku.json 与 secrets/）
+  --data-dir DIR               服务数据目录
+  --service-user NAME          非 root 运行用户（默认 byebyeocs）
   --user-origin URL            首次安装时用于 config init 的用户端 HTTPS Origin
   --admin-origin URL           首次安装时用于 config init 的管理端 HTTPS Origin
   --database-dsn-file PATH     config init 引用的 PostgreSQL DSN 文件（不会创建或修改其内容）
@@ -57,10 +51,7 @@ while [[ $# -gt 0 ]]; do
     --prefix) PREFIX=$(normalize_path "$2"); shift 2 ;;
     --config-dir) CONFIG_DIR=$(normalize_path "$2"); shift 2 ;;
     --data-dir) DATA_DIR=$(normalize_path "$2"); shift 2 ;;
-    --tiku-config-dir) TIKU_CONFIG_DIR=$(normalize_path "$2"); shift 2 ;;
     --service-user) SERVICE_USER=$2; shift 2 ;;
-    --tiku-user) TIKU_USER=$2; shift 2 ;;
-    --skip-tiku) SKIP_TIKU=1; shift ;;
     --user-origin) USER_ORIGIN=$2; shift 2 ;;
     --admin-origin) ADMIN_ORIGIN=$2; shift 2 ;;
     --database-dsn-file) DATABASE_DSN_FILE=$(normalize_path "$2"); shift 2 ;;
@@ -76,14 +67,10 @@ if [[ -n "$USER_ORIGIN" && -z "$ADMIN_ORIGIN" ]] || [[ -z "$USER_ORIGIN" && -n "
   die "生成配置时必须同时提供 --user-origin 和 --admin-origin"
 fi
 validate_user_name "$SERVICE_USER"
-validate_user_name "$TIKU_USER"
-[[ "$TIKU_USER" != "$SERVICE_USER" ]] || die "主服务和题库必须使用不同服务用户"
 reject_wide_path "程序路径" "$PREFIX"
 reject_wide_path "配置路径" "$CONFIG_DIR"
 reject_wide_path "数据路径" "$DATA_DIR"
-reject_wide_path "题库配置路径" "$TIKU_CONFIG_DIR"
 [[ "$CONFIG_DIR" != "$DATA_DIR" ]] || die "配置目录和数据目录必须分开"
-[[ "$CONFIG_DIR" != "$TIKU_CONFIG_DIR" ]] || die "主服务和题库配置目录必须分开"
 [[ "$PREFIX" != "$CONFIG_DIR" && "$PREFIX" != "$DATA_DIR" ]] || die "程序前缀不能与配置/数据目录相同"
 
 if [[ "$NO_SERVICE_USER" == 1 && "$NO_SYSTEMD" != 1 ]]; then
@@ -117,19 +104,11 @@ cleanup_stale_prefix_artifacts "$PREFIX"
 
 if [[ "$NO_SERVICE_USER" != 1 ]]; then
   ensure_user "$SERVICE_USER" "$DATA_DIR"
-  [[ "$SKIP_TIKU" == 1 ]] || ensure_user "$TIKU_USER" "$TIKU_CONFIG_DIR"
 fi
 
 mapfile -t main_owner < <(owner_and_group "$SERVICE_USER")
 OWNER=${main_owner[0]}
 GROUP=${main_owner[1]}
-TIKU_OWNER=""
-TIKU_GROUP=""
-if [[ "$SKIP_TIKU" != 1 ]]; then
-  mapfile -t tiku_owner < <(owner_and_group "$TIKU_USER")
-  TIKU_OWNER=${tiku_owner[0]}
-  TIKU_GROUP=${tiku_owner[1]}
-fi
 
 install -d -m 0755 "$PREFIX" "$PREFIX/releases"
 install_release_tree "$RELEASE_ROOT" "$PREFIX" "$VERSION" "$FORCE"
@@ -143,19 +122,14 @@ create_owned_dir "$DATA_DIR" "$OWNER" "$GROUP" 0700
 if [[ ! -e "$CONFIG_DIR/config.yaml.example" ]]; then
   install -m 0600 -o "$OWNER" -g "$GROUP" "$RELEASE_ROOT/configs/server.example.yaml" "$CONFIG_DIR/config.yaml.example"
 fi
+if [[ ! -e "$CONFIG_DIR/tiku.json.example" ]]; then
+  install -m 0600 -o "$OWNER" -g "$GROUP" "$RELEASE_ROOT/configs/tiku.example.json" "$CONFIG_DIR/tiku.json.example"
+fi
 if [[ ! -e "$CONFIG_DIR/secrets/.gitkeep" ]]; then
   install -m 0600 -o "$OWNER" -g "$GROUP" /dev/null "$CONFIG_DIR/secrets/.gitkeep"
 fi
 if [[ ! -e "$CONFIG_DIR/backup.env.example" ]]; then
   install -m 0600 -o "$OWNER" -g "$GROUP" "$RELEASE_ROOT/deploy/backup.env.example" "$CONFIG_DIR/backup.env.example"
-fi
-
-if [[ "$SKIP_TIKU" != 1 ]]; then
-  create_owned_dir "$TIKU_CONFIG_DIR" "$TIKU_OWNER" "$TIKU_GROUP" 0700
-  create_owned_dir "$TIKU_CONFIG_DIR/secrets" "$TIKU_OWNER" "$TIKU_GROUP" 0700
-  if [[ ! -e "$TIKU_CONFIG_DIR/ocs-tiku-fork.json.example" ]]; then
-    install -m 0600 -o "$TIKU_OWNER" -g "$TIKU_GROUP" "$RELEASE_ROOT/configs/ocs-tiku.example.json" "$TIKU_CONFIG_DIR/ocs-tiku-fork.json.example"
-  fi
 fi
 
 # 首次安装且提供了两个 Origin 时，可用正式 CLI 生成配置和独立密钥。
@@ -187,8 +161,8 @@ install_units
 STATE_FILE="$PREFIX/install.env"
 STATE_TMP=$(mktemp "$PREFIX/.install.env.XXXXXXXX")
 register_temp_path "$STATE_TMP"
-printf 'PREFIX=%q\nCONFIG_DIR=%q\nDATA_DIR=%q\nTIKU_CONFIG_DIR=%q\nSERVICE_USER=%q\nTIKU_USER=%q\nSKIP_TIKU=%q\n' \
-  "$PREFIX" "$CONFIG_DIR" "$DATA_DIR" "$TIKU_CONFIG_DIR" "$SERVICE_USER" "$TIKU_USER" "$SKIP_TIKU" >"$STATE_TMP"
+printf 'PREFIX=%q\nCONFIG_DIR=%q\nDATA_DIR=%q\nSERVICE_USER=%q\n' \
+  "$PREFIX" "$CONFIG_DIR" "$DATA_DIR" "$SERVICE_USER" >"$STATE_TMP"
 chmod 0600 "$STATE_TMP"
 mv -Tf -- "$STATE_TMP" "$STATE_FILE"
 forget_temp_path "$STATE_TMP"
@@ -201,8 +175,8 @@ if [[ -e "$CONFIG_DIR/config.yaml" ]]; then
 else
   log "  1. 按 $CONFIG_DIR/config.yaml.example 创建 config.yaml、两个 HTTPS Origin 和数据库 DSN。"
 fi
-log "  2. sudo -u $SERVICE_USER $PREFIX/current/bin/byebyeocs migrate up --config $CONFIG_DIR/config.yaml"
-log "  3. sudo -u $SERVICE_USER $PREFIX/current/bin/byebyeocs admin create --config $CONFIG_DIR/config.yaml --username ... --password-file ... --totp-output-file $CONFIG_DIR/secrets/admin-totp-setup.json"
-log "  4. 配置反向代理（参考发布包 configs/nginx-*.example.conf）。"
-log "  5. systemctl enable --now $SERVICE_NAME"
-[[ "$SKIP_TIKU" == 1 ]] || log "题库：配置 $TIKU_CONFIG_DIR/ocs-tiku-fork.json 和独立数据库后，先执行 sudo -u $TIKU_USER $PREFIX/current/bin/ocs-tiku-fork migrate -config $TIKU_CONFIG_DIR/ocs-tiku-fork.json，再启用 $TIKU_SERVICE_NAME。"
+log "  2. 如启用内嵌题库，按 $CONFIG_DIR/tiku.json.example 创建 $CONFIG_DIR/tiku.json，在 config.yaml 中设置 questions.enabled: true 与 questions.config_file: tiku.json。"
+log "  3. sudo -u $SERVICE_USER $PREFIX/current/bin/byebyeocs migrate up --config $CONFIG_DIR/config.yaml"
+log "  4. sudo -u $SERVICE_USER $PREFIX/current/bin/byebyeocs admin create --config $CONFIG_DIR/config.yaml --username ... --password-file ... --totp-output-file $CONFIG_DIR/secrets/admin-totp-setup.json"
+log "  5. 配置反向代理（参考发布包 configs/nginx-*.example.conf）。"
+log "  6. systemctl enable --now $SERVICE_NAME"

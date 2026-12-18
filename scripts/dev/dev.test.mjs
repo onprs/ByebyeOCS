@@ -58,7 +58,7 @@ test('CLI 参数解析：默认端口、偏移、模块筛选与冲突校验', (
   assert.equal(def.ports.admin, 5187)
   assert.equal(def.ports.serverUser, 8090)
   assert.equal(def.ports.serverAdmin, 8091)
-  assert.equal(def.ports.tiku, 8092)
+  assert.equal(def.ports.tikuProxy, 18092)
   assert.equal(def.ports.pg, 25435)
   assert.equal(def.modules.prototypes, false)
   assert.equal(def.devLogin, false)
@@ -66,7 +66,7 @@ test('CLI 参数解析：默认端口、偏移、模块筛选与冲突校验', (
   const shifted = parseCliArgs(['up', '--port-offset', '100', '--dev-login', '--with-prototypes', '--skip', 'client'], { repoRoot, env: {} })
   assert.equal(shifted.ports.admin, 5287)
   assert.equal(shifted.ports.serverUser, 8190)
-  assert.equal(shifted.ports.tiku, 8192)
+  assert.equal(shifted.ports.tikuProxy, 18192)
   assert.equal(shifted.devLogin, true)
   assert.equal(shifted.modules.client, false)
   assert.equal(shifted.modules.prototypes, true)
@@ -98,9 +98,9 @@ test('工作区配置初始化：生成私密密钥与配置，二次启动保�
 
     assert.equal(fs.existsSync(paths.serverConfig), true)
     assert.equal(fs.existsSync(paths.tikuConfig), true)
+    assert.equal(path.basename(paths.tikuConfig), 'tiku.json')
     assert.equal(Buffer.from(fs.readFileSync(paths.appKeyFile, 'utf8').trim(), 'base64').length, 32)
     assert.equal(Buffer.from(fs.readFileSync(paths.identityKeyFile, 'utf8').trim(), 'base64').length, 32)
-    assert.ok(fs.readFileSync(paths.tikuTokenFile, 'utf8').trim().length >= 32)
 
     if (!IS_WINDOWS) {
       assert.equal(fs.statSync(paths.appKeyFile).mode & 0o077, 0)
@@ -109,24 +109,27 @@ test('工作区配置初始化：生成私密密钥与配置，二次启动保�
 
     // 模拟开发者在题库面板中添加了自定义模型，并在主服务配置中写入注释
     const tikuCfg = JSON.parse(fs.readFileSync(paths.tikuConfig, 'utf8'))
+    assert.equal(tikuCfg.listen, undefined)
+    assert.equal(tikuCfg.database_dsn_file, undefined)
     tikuCfg.models = [{ id: 'custom-model', display_name: '测试模型', model: 'gpt-test' }]
     fs.writeFileSync(paths.tikuConfig, JSON.stringify(tikuCfg, null, 2))
     fs.appendFileSync(paths.serverConfig, '\n# custom-marker\n')
 
-    // 换一组端口二次启动：server.yaml 保留原样，ocs-tiku-fork.json 保留 models 同时更新端口和 origin
+    // 换一组端口二次启动：server.yaml 保留原样，tiku.json 保留 models 同时更新 origin
     const options2 = parseCliArgs(['--port-offset', '300'], { repoRoot: tmpRepo, env: {} })
-    prepareWorkspaceConfigs(options2, logger)
+    const paths2 = prepareWorkspaceConfigs(options2, logger)
 
     assert.ok(fs.readFileSync(paths.serverConfig, 'utf8').includes('# custom-marker'))
     const tikuCfg2 = JSON.parse(fs.readFileSync(paths.tikuConfig, 'utf8'))
     assert.equal(tikuCfg2.models.length, 1)
     assert.equal(tikuCfg2.models[0].id, 'custom-model')
-    assert.equal(tikuCfg2.listen, `127.0.0.1:${options2.ports.tiku}`)
     assert.equal(tikuCfg2.panel.origin, `http://127.0.0.1:${options2.ports.admin}`)
 
-    const runtimeEnv = buildServerRuntimeEnv(options2)
+    const runtimeEnv = buildServerRuntimeEnv(options2, paths2)
     assert.equal(runtimeEnv.BYEBYEOCS_USER_ORIGIN, `http://127.0.0.1:${options2.ports.user}`)
     assert.equal(runtimeEnv.BYEBYEOCS_ADMIN_ORIGIN, `http://127.0.0.1:${options2.ports.admin}`)
+    assert.equal(runtimeEnv.BYEBYEOCS_TIKU_ENABLED, 'true')
+    assert.equal(runtimeEnv.BYEBYEOCS_TIKU_CONFIG_FILE, paths2.tikuConfig)
     assert.equal(runtimeEnv.BYEBYEOCS_DEV_LOGIN, undefined)
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true })

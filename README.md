@@ -23,20 +23,18 @@
 
 ## 系统要求
 
-- **运行环境**：Linux（`amd64` 或 `arm64`）、systemd、PostgreSQL 16 及以上版本，以及两个独立的 HTTPS 访问域名（分别用于用户端与管理员控制台）。启用题库功能时需在 PostgreSQL 中准备独立的题库数据库与角色。
+- **运行环境**：Linux（`amd64` 或 `arm64`）、systemd、PostgreSQL 16 及以上版本，以及两个独立的 HTTPS 访问域名（分别用于用户端与管理员控制台）。
 - **源码构建环境**：Git、Go 1.26+、Node.js 22.12+、npm、Flutter 3.47.7、GNU Make、Python 3。
 
 ## 构建与安装
 
-克隆仓库及子模块并构建 Linux 发布目录（`arm64` 主机将 `GOARCH=amd64` 替换为 `GOARCH=arm64`）：
+克隆仓库并构建 Linux 发布目录（`arm64` 主机将 `GOARCH=amd64` 替换为 `GOARCH=arm64`）：
 
 ```bash
-git clone --recurse-submodules https://github.com/onprs/ByebyeOCS.git
+git clone https://github.com/onprs/ByebyeOCS.git
 cd ByebyeOCS
 make bundle VERSION=0.1.0 GOARCH=amd64
 ```
-
-若已克隆仓库但未拉取子模块，先执行 `git submodule update --init --recursive` 再运行构建。
 
 构建完成后生成 `dist/byebyeocs-0.1.0-linux-amd64/`。将该目录上传至目标 Linux 主机，执行安装脚本并传入用户端与管理端的 HTTPS 地址：
 
@@ -59,13 +57,15 @@ sudo ./deploy/install.sh \
      --password-file /path/to/admin.password \
      --totp-output-file /etc/byebyeocs/secrets/admin-totp-setup.json
    ```
-3. 如启用题库，按 `/etc/ocs-tiku/ocs-tiku-fork.json.example` 配置 `/etc/ocs-tiku/ocs-tiku-fork.json` 与独立数据库连接文件，执行题库数据库迁移：
+3. 如启用题库，按 `/etc/byebyeocs/tiku.json.example` 配置 `/etc/byebyeocs/tiku.json` 并生成面板维护账号密码哈希：
    ```bash
-   sudo -u ocs-tiku /opt/byebyeocs/current/bin/ocs-tiku-fork migrate -config /etc/ocs-tiku/ocs-tiku-fork.json
+   sudo -u byebyeocs /opt/byebyeocs/current/bin/byebyeocs panel-password \
+     -password-file /path/to/panel.password \
+     -out /etc/byebyeocs/secrets/panel-admin.hash
    ```
 4. 参考 `configs/nginx-user.example.conf` 与 `configs/nginx-admin.example.conf` 配置两个 HTTPS 站点的反向代理，随后启动服务：
    ```bash
-   sudo systemctl enable --now ocs-tiku.service byebyeocs.service
+   sudo systemctl enable --now byebyeocs.service
    ```
 
 完整的反向代理、备份、恢复与升级步骤见 [安装指南](deploy/README.md) 与 [运维手册](docs/deployment/README.md)。
@@ -74,7 +74,7 @@ sudo ./deploy/install.sh \
 
 - **默认安全状态**：新安装的实例默认关闭外部平台连接、自动学习执行、在线收款与自动扣费，不预设默认管理员账号或默认价格。
 - **平台与执行配置**：在 `/etc/byebyeocs/config.yaml`（参考 [主配置示例](configs/server.example.yaml)）中填写已获授权的学习通连接参数后开启课程读取与任务执行。
-- **题库与模型配置**：在 `/etc/ocs-tiku/ocs-tiku-fork.json`（参考 [题库配置示例](configs/ocs-tiku.example.json)）中开启维护面板并配置面板账号后，通过管理端域名的 `/panel/` 添加模型服务商与密钥，发布公开模型与价格后即可在主服务启用题库功能。
+- **题库与模型配置**：在 `/etc/byebyeocs/tiku.json`（参考 [题库配置示例](configs/tiku.example.json)）中开启维护面板并配置面板账号，在主配置开启 `questions.enabled` 后，通过管理端域名的 `/panel/` 添加模型服务商与密钥，发布公开模型与价格后即可使用题库功能。
 - **计费与收款配置**：主服务按平台确认的有效任务点计费，题库按模型实际消耗的 token 独立计费；收款支持配置 ZPay（`zpayz.cn`）商户参数，在管理端“系统设置 → 计费与价格”发布单价并开启扣费后生效。
 - **客户端使用**：浏览器可直接访问用户端 HTTPS 域名；移动端客户端首次启动可在“连接服务”页面填写自托管的用户端 HTTPS 地址。客户端构建说明见 [apps/client_flutter/README.md](apps/client_flutter/README.md)。
 

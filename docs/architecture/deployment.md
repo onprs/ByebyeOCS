@@ -4,7 +4,7 @@
 
 ## 1. 主机进程与反向代理拓扑
 
-生产环境采用“前置 HTTPS 反向代理 + 本机回环双 Go 守护进程 + 本机或受控 TLS PostgreSQL”的最小攻击面拓扑：
+生产环境采用“前置 HTTPS 反向代理 + 本机回环单 Go 守护进程（内嵌题库与 `/panel/` 面板）+ 本机或受控 TLS PostgreSQL”的最小攻击面拓扑：
 
 ```mermaid
 flowchart LR
@@ -15,17 +15,13 @@ flowchart LR
     end
     subgraph Systemd["Linux systemd 非特权沙盒"]
       Main["byebyeocs.service<br/>用户: byebyeocs<br/>127.0.0.1:8090 / 8091"]
-      Tiku["ocs-tiku.service<br/>用户: ocs-tiku<br/>127.0.0.1:8092"]
     end
-    PG[("PostgreSQL 16+<br/>独立库与独立角色")]
+    PG[("PostgreSQL 16+<br/>单库 public + tiku schema")]
 
     Internet --> UHost & AHost
     UHost -->|"/* 与 /api/v1/*"| Main
-    AHost -->|"/*、/admin/api/v1/*、/payments/callbacks/zpay"| Main
-    AHost -->|"/panel/*"| Tiku
-    Main -->|"127.0.0.1:8092 (Bearer Token)"| Tiku
+    AHost -->|"/*、/admin/api/v1/*、/panel/*、/payments/callbacks/zpay"| Main
     Main --> PG
-    Tiku --> PG
 ```
 
 - **双域名严格分离**：`auth.user_origin` 与 `auth.admin_origin` 必须为两个不同的 HTTPS Origin，从浏览器同源策略层隔绝管理员会话 Cookie、CSRF 域与用户端前端环境。
@@ -35,12 +31,11 @@ flowchart LR
 
 `deploy/install.sh` 与 `deploy/systemd/*.service.in` 实施纵深权限收敛：
 
-1. **双非 root 服务账号**：`byebyeocs` 与 `ocs-tiku` 为两个无登录 Shell 的独立系统用户，安装脚本强制拒绝二者同名。
+1. **专用非 root 服务账号**：`byebyeocs` 为无登录 Shell 的专用系统用户。
 2. **读写路径最小化**：
    - `/opt/byebyeocs/releases/<version>` 与 `/opt/byebyeocs/current` 由 `root` 所有且全局只读，业务进程无权自修改二进制或前端静态资产。
-   - `byebyeocs.service` 开启 `NoNewPrivileges=true`、`PrivateTmp=true`、`ProtectSystem=strict`、`ProtectHome=true`、`UMask=0077`，仅对 `/var/lib/byebyeocs`（数据导出与恢复门控）及运行时的主配置文件路径（供 `owner` 热调并发参数原子写回）授予必要写权限；`secrets/` 下的密钥与 DSN 保持 `0600`。
-   - `ocs-tiku.service` 同样运行在严格沙盒下，仅开放 `/etc/ocs-tiku` 目录给 `ocs-tiku` 用户，供 `/panel/` 维护面板在保存上游模型时原子写回 JSON 配置与 `0600` 密钥文件。
-3. **禁止 Web 执行系统命令**：两个 Go 进程内不包含任何通过 Web 接口调用 `sh`、`pg_dump`、`systemctl` 或 `sudo` 的代码路径；安装、迁移、备份与恢复全部通过受操作系统权限管控的独立 CLI 或 `systemd.timer` 执行。
+   - `byebyeocs.service` 开启 `NoNewPrivileges=true`、`PrivateTmp=true`、`ProtectSystem=strict`、`ProtectHome=true`、`UMask=0077`，仅对 `/var/lib/byebyeocs`（数据导出与恢复门控）及 `/etc/byebyeocs` 配置目录（供 `owner` 热调并发参数原子写回 `config.yaml` 以及 `/panel/` 维护面板原子写回 `tiku.json` 与 `secrets/` 下 `0600` 密钥文件）授予必要写权限；所有密钥与 DSN 保持 `0600`。
+3. **禁止 Web 执行系统命令**：Go 进程内不包含任何通过 Web 接口调用 `sh`、`pg_dump`、`systemctl` 或 `sudo` 的代码路径；安装、迁移、备份与恢复全部通过受操作系统权限管控的独立 CLI 或 `systemd.timer` 执行。
 
 ## 3. 原子发布、互斥锁与回滚契约
 

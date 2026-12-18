@@ -16,6 +16,7 @@ type Readiness interface{ Check(context.Context) error }
 type Options struct {
 	Business           http.Handler
 	Callbacks          http.Handler
+	Panel              http.Handler
 	AssetsDir          string
 	Capabilities       func(context.Context, string, string) map[string]any
 	LongRequestTimeout time.Duration
@@ -102,6 +103,22 @@ func handler(audience string, check Readiness, logger *slog.Logger, options Opti
 			operation = "payment_callback"
 			options.Callbacks.ServeHTTP(w, r)
 			return
+		case audience == "admin" && path == "/panel" && options.Panel != nil:
+			operation = "tiku_panel"
+			http.Redirect(w, r, "/panel/", http.StatusSeeOther)
+			return
+		case audience == "admin" && strings.HasPrefix(path, "/panel/") && options.Panel != nil:
+			operation = "tiku_panel"
+			if strings.HasPrefix(path, "/panel/api/") {
+				deadline := 60 * time.Second
+				if options.LongRequestTimeout > deadline {
+					deadline = options.LongRequestTimeout
+				}
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deadline))
+			}
+			w.Header().Del("Content-Type")
+			options.Panel.ServeHTTP(w, r)
+			return
 		case strings.HasPrefix(path, prefix) && options.Business != nil:
 			operation = audience + "_business"
 			if r.Method == "POST" && options.LongRequestTimeout > 0 && path == "/api/v1/question-queries" {
@@ -112,8 +129,8 @@ func handler(audience string, check Readiness, logger *slog.Logger, options Opti
 			options.Business.ServeHTTP(w, r)
 			return
 		default:
-			// 未命中本端的 API、健康和付款路径不可回落到另一端或 SPA。
-			reserved := strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/api/") || strings.HasPrefix(path, "/health/") || strings.HasPrefix(path, "/payments/")
+			// 未命中本端的 API、健康、面板和付款路径不可回落到另一端或 SPA。
+			reserved := strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/api/") || strings.HasPrefix(path, "/health/") || strings.HasPrefix(path, "/payments/") || path == "/panel" || strings.HasPrefix(path, "/panel/")
 			if !reserved && assets != nil {
 				operation = "static_asset"
 				assets.ServeHTTP(w, r)

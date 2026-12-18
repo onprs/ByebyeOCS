@@ -1,6 +1,6 @@
 # 数据保留、隐私闭户与容灾备份架构
 
-> **适用范围**：开发维护与生产合规运维规范，对应 `server/internal/operations`、`server/internal/auth/erase.go`、`services/tiku/internal/platform/store` 及 `deploy/backup.sh`。
+> **适用范围**：开发维护与生产合规运维规范，对应 `server/internal/operations`、`server/internal/auth/erase.go`、`server/internal/tiku/store` 及 `deploy/backup.sh`。
 
 ## 1. 分层数据保留周期（TTL）
 

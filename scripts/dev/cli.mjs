@@ -20,7 +20,7 @@ export const HELP_TEXT = `ByebyeOCS 一键全栈热重载开发调试脚本（�
 
 子命令：
   up（默认）    准备开发数据库、初始化本地开发配置与迁移，拉起全部服务并开启实时热生效
-  doctor        只读自检开发工具链（Go / Node / Flutter / Docker / PostgreSQL）、子模块与端口占用
+  doctor        只读自检开发工具链（Go / Node / Flutter / Docker / PostgreSQL）与端口占用
   down          停止本工作区启动的开发 PostgreSQL 实例
   reset         彻底重置本工作区的本地开发数据库与配置（需确认或加 --yes）
   help          显示本帮助信息
@@ -33,10 +33,9 @@ export const HELP_TEXT = `ByebyeOCS 一键全栈热重载开发调试脚本（�
   --db <auto|docker|local-pg|external>
                                   开发数据库模式（默认 auto：优先 Docker，其次本机 PostgreSQL）
   --pg-image <image>              Docker PostgreSQL 镜像（默认优先复用本地 16/17 镜像，否则 postgres:17-alpine）
-  --main-dsn <url>                使用外部主库 PostgreSQL DSN（自动切换为 external 数据库模式）
-  --tiku-dsn <url>                使用外部题库 PostgreSQL DSN
+  --main-dsn <url>                使用外部 PostgreSQL DSN（自动切换为 external 数据库模式）
   --server-config <path>          复用已有主服务 YAML 配置文件（不覆写原文件，按环境变量注入本次监听与来源）
-  --tiku-config <path>            复用已有题库 JSON 配置文件（不覆写原文件，保留既有模型、提供商与账号）
+  --tiku-config <path>            复用已有内嵌题库 JSON 配置文件（不覆写原文件，保留既有模型、提供商与账号）
   --client-mode <auto|flutter|static|off>
                                   用户端模式（默认 auto：有 Flutter 启动热重载，否则回落静态构建产物）
   --flutter <path>                指定 Flutter 可执行文件路径（也可设置 FLUTTER 环境变量）
@@ -48,8 +47,7 @@ export const HELP_TEXT = `ByebyeOCS 一键全栈热重载开发调试脚本（�
   --flutter-port <n>              Flutter 内部开发服务端口（默认 5189）
   --admin-port <n>                管理员端 Vite 入口端口，同域挂载 /panel/（默认 5187）
   --server-user-port <n>          主服务用户监听端口（默认 8090）
-  --server-admin-port <n>         主服务管理监听端口（默认 8091）
-  --tiku-port <n>                 独立题库服务监听端口（默认 8092）
+  --server-admin-port <n>         主服务管理监听端口，同时托管内嵌题库 /panel/（默认 8091）
   --tiku-proxy-port <n>           题库面板静态热读内部端口（默认 18092）
   --pg-port <n>                   开发隔离 PostgreSQL 端口（默认 25435）
   --prototypes-port <n>           设计原型端口（默认 5186）
@@ -62,9 +60,9 @@ export const HELP_TEXT = `ByebyeOCS 一键全栈热重载开发调试脚本（�
   --yes, -y                       reset 时跳过交互确认
 
 交互快捷键（运行中在终端按键）：
-  s  重编并重启主服务      t  重编并重启题库服务      m  执行两库数据库迁移
-  r  Flutter 热重载        R  Flutter 热重启          d  重新生成设计变量
-  p  查看所有访问地址      h  查看快捷键说明          q  优雅停止全部服务
+  s  重编并重启主服务      m  执行数据库迁移          d  重新生成设计变量
+  r  Flutter 热重载        R  Flutter 热重启          p  查看所有访问地址
+  h  查看快捷键说明        q  优雅停止全部服务
 `
 
 function parseIntArg(name, raw, min, max) {
@@ -124,7 +122,6 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     dbMode: env.BYEBYEOCS_DEV_DB_MODE || 'auto',
     pgImage: env.BYEBYEOCS_DEV_PG_IMAGE || '',
     mainDsn: env.BYEBYEOCS_DEV_MAIN_DSN || '',
-    tikuDsn: env.BYEBYEOCS_DEV_TIKU_DSN || '',
     serverConfig: env.BYEBYEOCS_DEV_SERVER_CONFIG ? path.resolve(repoRoot, env.BYEBYEOCS_DEV_SERVER_CONFIG) : '',
     tikuConfig: env.BYEBYEOCS_DEV_TIKU_CONFIG ? path.resolve(repoRoot, env.BYEBYEOCS_DEV_TIKU_CONFIG) : '',
     clientMode: env.BYEBYEOCS_DEV_CLIENT_MODE || 'auto',
@@ -201,9 +198,6 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
       case '--main-dsn':
         options.mainDsn = readVal().trim()
         break
-      case '--tiku-dsn':
-        options.tikuDsn = readVal().trim()
-        break
       case '--server-config':
         options.serverConfig = path.resolve(repoRoot, readVal().trim())
         break
@@ -246,9 +240,6 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
       case '--server-admin-port':
         explicitPorts.serverAdmin = parseIntArg(flag, readVal(), 1024, 65535)
         break
-      case '--tiku-port':
-        explicitPorts.tiku = parseIntArg(flag, readVal(), 1024, 65535)
-        break
       case '--tiku-proxy-port':
         explicitPorts.tikuProxy = parseIntArg(flag, readVal(), 1024, 65535)
         break
@@ -263,7 +254,7 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     }
   }
 
-  if (options.mainDsn || options.tikuDsn || options.serverConfig || options.tikuConfig) {
+  if (options.mainDsn || options.serverConfig) {
     if (options.dbMode === 'auto') {
       options.dbMode = 'external'
     }
@@ -313,7 +304,6 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     admin: basePort('admin', 5187),
     serverUser: basePort('serverUser', 8090),
     serverAdmin: basePort('serverAdmin', 8091),
-    tiku: basePort('tiku', 8092),
     tikuProxy: basePort('tikuProxy', 18092),
     pg: basePort('pg', 25435),
     prototypes: basePort('prototypes', 5186),
@@ -326,9 +316,8 @@ export function parseCliArgs(argv, { repoRoot, env = process.env } = {}) {
     activePortEntries.push(['serverUser', options.ports.serverUser])
     activePortEntries.push(['serverAdmin', options.ports.serverAdmin])
   }
-  if (options.modules.tiku) {
-    activePortEntries.push(['tiku', options.ports.tiku])
-    if (options.watch) activePortEntries.push(['tikuProxy', options.ports.tikuProxy])
+  if (options.modules.tiku && options.modules.server && options.watch && options.modules.admin) {
+    activePortEntries.push(['tikuProxy', options.ports.tikuProxy])
   }
   if (options.modules.admin) activePortEntries.push(['admin', options.ports.admin])
   if (options.modules.client) {

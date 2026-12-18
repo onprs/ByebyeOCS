@@ -53,6 +53,7 @@ Thumbs.db
 /configs/server.yml
 /configs/ocs-tiku.json
 /configs/ocs-tiku-fork.json
+/configs/tiku.json
 **/config.local.*
 /data/
 /backups/
