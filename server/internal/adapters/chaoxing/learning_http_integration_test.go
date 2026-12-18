@@ -74,8 +74,7 @@ func TestNativeQuizHTTPThroughSchedulerAndIndependentConfirmation(t *testing.T) 
 			// fixture中的客户端与图片地址都使用当前受控TLS服务。
 			fixture.server.Close()
 			fixture.server = server
-			platform := fixture.platform(t)
-			platform.options.endpoints.Study = server.URL + "/study"
+			platform := fixture.platform(t, server.URL+"/study")
 			executor, err := learning.NewAutomaticExecutor(pool, learning.AutomaticExecutorOptions{Enabled: true, Platform: platform, Answerer: nativeWorkAnswers{}})
 			if err != nil {
 				t.Fatal(err)

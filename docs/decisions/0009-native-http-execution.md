@@ -15,4 +15,4 @@
 
 ## 当前落点与影响
 
-- 实现位于 `server/internal/adapters/chaoxing/`，覆盖视频、音频、文档与五类题型测验，详见 [任务覆盖范围与完成判定规范](../development/task-coverage.md)。
+- 核心协议与执行器实现已拆分为独立包 `github.com/onprs/ByebyeOCS-Chaoxing`，主服务通过 `server/internal/adapters/chaoxing/` 薄适配层接入，覆盖视频、音频、文档与五类题型测验，详见 [任务覆盖范围与完成判定规范](../development/task-coverage.md)。

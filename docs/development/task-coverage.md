@@ -1,6 +1,6 @@
 # 任务覆盖范围与完成判定规范
 
-> **适用范围**：开发维护环境，详述 `server/internal/learning` 与 `server/internal/adapters/chaoxing` 对各类学习通活动的支持范围、完成确认标准、三级平台关闭模型及异常停机边界。
+> **适用范围**：开发维护环境，详述 `server/internal/learning`、薄适配层 `server/internal/adapters/chaoxing` 与独立包 `github.com/onprs/ByebyeOCS-Chaoxing` 对各类学习通活动的支持范围、完成确认标准、三级平台关闭模型及异常停机边界。
 
 ## 1. 任务类型支持矩阵
 

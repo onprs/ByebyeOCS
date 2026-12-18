@@ -13,7 +13,7 @@
 - `internal/platform`：基础设施底座，包含严格 YAML 配置解析（`config`）、运行期原子可变参数（`runtimeconfig`）、PostgreSQL 连接池与迁移校验（`postgres`）、结构化安全错误（`fault`）及统一审计辅助（`audit`）。
 - `internal/transport/httpapi` 与 `internal/web`：提供请求 ID 注入、安全响应头、Panic 恢复、保留前缀防穿透（未命中的 `/api/`、`/admin/api/`、`/health/`、`/payments/` 严格返回 JSON `404`，绝不回退至前端 SPA `index.html`）及静态资源缓存控制。
 - `internal/auth`、`learning`、`ledger`、`payments`、`questions`、`events`、`operations`：核心业务领域包。
-- `internal/adapters/chaoxing`：学习通原生 HTTP 协议实现与 Source Han Sans 几何字形解码器（`internal/adapters/browser` 仅保留作前端开发测试辅助，不接入生产执行链路）。
+- `internal/adapters/chaoxing`：面向独立包 `github.com/onprs/ByebyeOCS-Chaoxing`（学习通原生 HTTP 协议、任务执行器与 Source Han Sans 几何字形解码器）的薄适配层与认证桥接（`authbridge`），负责将独立协议包契约转换为主服务 `learning`/`auth` 接口（`internal/adapters/browser` 仅保留作前端开发测试辅助，不接入生产执行链路）。
 - `internal/app`：依赖装配（`dependencies.go`）、后台工作协程编排（`runtime.go`）与双端口 HTTP 服务器生命周期控制（`server.go`）。
 
 ### 1.2 独立题库服务（`services/tiku/`）分层

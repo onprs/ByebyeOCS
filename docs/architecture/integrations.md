@@ -1,10 +1,10 @@
 # 学习通与独立题库集成架构
 
-> **适用范围**：开发维护环境，说明 `server/internal/adapters/chaoxing` 原生协议适配器及主服务与 `services/tiku` 独立题库之间的跨服务集成契约。
+> **适用范围**：开发维护环境，说明独立学习通原生协议包（`github.com/onprs/ByebyeOCS-Chaoxing`）及其在主服务中的薄适配层（`server/internal/adapters/chaoxing`），以及主服务与 `services/tiku` 独立题库之间的跨服务集成契约。
 
-## 1. 学习通原生 HTTP 适配器（`adapters/chaoxing`）
+## 1. 学习通原生 HTTP 适配器（`ByebyeOCS-Chaoxing` + `adapters/chaoxing`）
 
-正式适配器从早期协议研究验证中提炼纯 Go 实现（保留研究目录隔离不参与构建），严格围绕**身份探针、目录发现、原生 HTTP 执行、独立平台复核**四项职责运作：
+核心协议实现（身份登录与主体探针、课程发现、音视频/文档原生 HTTP 执行、测验读写与几何字形还原、答案映射）独立维护于 Go 模块 `github.com/onprs/ByebyeOCS-Chaoxing`；主服务 `server/internal/adapters/chaoxing` 作为薄适配层完成与 `internal/learning`、`internal/auth` 的接口转换及数据库联调集成测试。整体严格围绕**身份探针、目录发现、原生 HTTP 执行、独立平台复核**四项职责运作：
 
 ### 1.1 单次操作隔离 Cookie 作用域與安全传输
 

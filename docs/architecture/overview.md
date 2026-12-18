@@ -63,7 +63,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | 身份与权限 | `server/internal/auth` | 外部主体探针校验、内部用户映射、Web 双端 Cookie/CSRF、原生双令牌、管理员 Argon2id+TOTP+RBAC、主密钥轮换 | 自行修改钱包余额、在日志或响应回显明文凭据 |
 | 课程与调度 | `server/internal/learning` | 两阶段课程同步、多级目录树、共享页码缓存、封面安全代理、不可变安排版本、三级关闭识别、租约与 fencing 调度 | 绕过独立核验直接宣布任务完成、直接改写账本表 |
-| 平台适配器 | `server/internal/adapters/chaoxing` | 单次操作隔离 Cookie 作用域、原生 HTTP 推进、几何字形还原、防重放交卷与只读复核 | 将纯请求记录伪造为真实媒体播放证据 |
+| 平台适配器 | `github.com/onprs/ByebyeOCS-Chaoxing` 与 `server/internal/adapters/chaoxing` | 单次操作隔离 Cookie 作用域、原生 HTTP 推进、几何字形还原、防重放交卷、答案映射与主服务接口薄适配 | 将纯请求记录伪造为真实媒体播放证据 |
 | 复式账本 | `server/internal/ledger` | 人民币整数分 `journals`/`postings`、微元单价舍入、预占（Hold）/捕获（Capture）/释放（Release）、人工调账 | 浮点数金额计算、脱离业务唯一键无幂等入账 |
 | 支付渠道 | `server/internal/payments` | ZPay 下单签名、管理口回调验签 Inbox、主动查单对账、原路退款状态流转 | 信任客户端同步回跳地址直接给钱包加款 |
 | 题库编排 | `server/internal/questions` | 同步题库公开目录镜像、冻结查询价格与预算快照、前置失败恢复、用户答案问题报告与复核 | 在主库保存上游大模型 API 密钥、对 `usage_incomplete` 自动扣费 |

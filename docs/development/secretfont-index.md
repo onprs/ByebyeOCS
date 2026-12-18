@@ -17,14 +17,14 @@
 
 ## 2. 内置参考库资产与运行缓存
 
-- **核心参考包**：`server/internal/adapters/chaoxing/secretfont_reference.bin.gz`（SFR2 格式，压缩体积约 `14.1 MiB`，覆盖 `44,264` 条有效非空轮廓目录条目）。
+- **核心参考包**：独立包 `github.com/onprs/ByebyeOCS-Chaoxing` 根目录下的 `secretfont_reference.bin.gz`（SFR2 格式，压缩体积约 `14.1 MiB`，覆盖 `44,264` 条有效非空轮廓目录条目）。
 - **基准上游字体**：Adobe Source Han Sans **1.000**（固定提交 `f25136e6c310c99be8354d447b7e17404075415f`，源文件 `Normal/OTC/SourceHanSansSC-Normal.otf`，`SHA-256 = 36eb5329cfd4850e8b514b6a2184da169f319fc349b60f23462ab23a5b622d14`）。
 - **运行期内存控制**：参考索引在进程内单次延迟加载，跨页面共享最多 `4,096` 条以 `(unitsPerEm, 轮廓几何摘要)` 为键的解码结果 LRU 缓存，并通过 `singleflight` 合并并发相同轮廓计算。
 - **开源许可归档**：Source Han Sans（Apache-2.0）与 Unicode 17.0（Unicode-3.0）许可声明随根目录 [NOTICE](../../NOTICE) 与 `licenses/` 一并打包进所有发布归档。
 
 ## 3. 可复现重建参考库（维护环境）
 
-如需在开发维护环境从上游固定版本字体重新生成并校验 `secretfont_reference.bin.gz`（构建确定性输出，相同输入字节级一致）：
+如需在开发维护环境从上游固定版本字体重新生成并校验 `secretfont_reference.bin.gz`（构建确定性输出，相同输入字节级一致），请在独立仓库 `ByebyeOCS-Chaoxing` 根目录执行：
 
 ```bash
 mkdir -p .local/font-build
@@ -32,12 +32,12 @@ curl --fail --location \
   https://raw.githubusercontent.com/adobe-fonts/source-han-sans/f25136e6c310c99be8354d447b7e17404075415f/Normal/OTC/SourceHanSansSC-Normal.otf \
   --output .local/font-build/SourceHanSansSC-Normal.otf
 
-go -C server run ./tools/secretfont-reference \
-  -font ../.local/font-build/SourceHanSansSC-Normal.otf \
+go run ./tools/secretfont-reference \
+  -font .local/font-build/SourceHanSansSC-Normal.otf \
   -sha256 36eb5329cfd4850e8b514b6a2184da169f319fc349b60f23462ab23a5b622d14 \
-  -out internal/adapters/chaoxing/secretfont_reference.bin.gz
+  -out secretfont_reference.bin.gz
 
-go -C server test -race ./internal/adapters/chaoxing/...
+go test -race ./...
 ```
 
 辅助页面字形采样与历史兼容签名维护脚本见 [scripts/secretfont/README.md](../../scripts/secretfont/README.md)。

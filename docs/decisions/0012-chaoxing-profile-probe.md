@@ -20,4 +20,4 @@
 
 ## 当前落点与影响
 
-- 实现位于 `server/internal/adapters/chaoxing/` 与 `server/internal/platform/config/runtime.go`，配置校验与重定向防降级均由单元测试完整覆盖。
+- 探针协议实现独立维护于 `github.com/onprs/ByebyeOCS-Chaoxing`，主服务通过 `server/internal/adapters/chaoxing/` 与 `server/internal/platform/config/runtime.go` 装配，配置校验与重定向防降级均由单元测试完整覆盖。
