@@ -1,6 +1,5 @@
-# 本机维护约束与内部研究
+# 本机维护约束
 AGENTS.md
-/chaoxing-progress-research/
 
 # 编辑器与操作系统本机配置
 **/.idea/
@@ -104,8 +103,6 @@ apps/client_flutter/build/
 **/.pub/
 coverage.out
 **/coverage/
-chaoxing-progress-research/tools/native-runner/native-runner
-chaoxing-progress-research/tools/native-batch/native-batch
 
 # 本地原型截图与验证报告
 /prototypes/screenshots/
